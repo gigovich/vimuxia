@@ -1,0 +1,53 @@
+local sidebar = require('vimuxia.sidebar')
+local terminal = require('vimuxia.terminal')
+local M = { detach = terminal.detach }
+local core = require('vimuxia.herdr')
+local view
+
+local function visible()
+  return view and vim.api.nvim_win_is_valid(view.win) and vim.api.nvim_win_get_buf(view.win) == view.buf
+end
+
+function M.setup(opts)
+  opts = opts or {}
+  for key in pairs(opts) do
+    assert(key == 'hc' or key == 'max_hidden' or key == 'image_cache_mb',
+      'vimuxia: unknown option ' .. key .. '; manage machines with hc machine')
+  end
+  local bin = opts.hc or 'hc'
+  assert(type(bin) == 'string' and bin ~= '', 'vimuxia: hc must be an executable path')
+  terminal.set_cache_limit(opts.max_hidden)
+  require('vimuxia.image_cache').setup(opts.image_cache_mb)
+  if visible() then sidebar.close(view) end
+  core.bin = bin
+end
+
+local function show(agents)
+  if visible() then
+    sidebar.focus(view, agents)
+  else
+    view = sidebar.open(agents)
+  end
+end
+
+function M.toggle()
+  if visible() then
+    sidebar.close(view)
+  else
+    M.open()
+  end
+end
+
+function M.open() show(false) end
+function M.agents() show(true) end
+
+function M.find()
+  if visible() then
+    sidebar.focus(view, false)
+    sidebar.find(view)
+  else
+    sidebar.find(nil, function(loaded) view = sidebar.open(false, loaded) end)
+  end
+end
+
+return M
