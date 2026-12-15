@@ -55,9 +55,11 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 ### Changed files
 
-`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It scans the folder where the selected terminal is now, on its own machine. A folder with up to 10 repositories or worktrees shows them as groups. Git must be installed on that machine.
+`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It scans the folder where the selected terminal is now, on its own machine. Several repositories or worktrees are shown as groups. Git must be installed on that machine.
 
-`Enter` opens a diff, or folds a folder. Local files are editable, remote files are read-only. `D` or `Backspace` returns to the workspaces, `r` scans again. Leaving the list or closing the sidebar also closes the diff.
+`Enter` opens a diff, or folds a folder. Local files are editable, remote files are read-only. `D` or `Backspace` returns to the workspaces, `r` scans again. `f` chooses the folder for this workspace, for example the folder that holds all worktrees of one task. Vimuxia remembers it on this computer. To undo this, press `f` and choose `Forget the saved folder`. Leaving the list or closing the sidebar also closes the diff.
+
+Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder.
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 

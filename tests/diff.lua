@@ -3,6 +3,8 @@ local api = vim.api
 vim.o.columns, vim.o.lines = 160, 40
 local tmp = vim.uv.fs_realpath(vim.fn.tempname():match('.*/')) .. '/vimuxia-test'
 vim.env.GIT_CONFIG_GLOBAL = '/dev/null'
+local stdpath = vim.fn.stdpath
+vim.fn.stdpath = function(what) return what == 'state' and tmp .. '/state' or stdpath(what) end
 
 local function sh(script)
   local out = vim.system({ 'sh', '-ec', script, 'sh', tmp }, { text = true }):wait()
@@ -27,6 +29,8 @@ git init -q outer; mkdir outer/tasks; (cd outer/tasks; init c; echo x > x)
 git init -q -b main mainline; (cd mainline; git commit -q --allow-empty -m1
   git update-ref refs/remotes/origin/main HEAD; echo x > unpushed; git add .; git commit -qm2)
 git init -q empty; echo x > empty/x
+mkdir task; for i in 1 2; do (cd task; init t$i; git checkout -qb me/abc-$i-x; echo x > x); done
+(cd task; init t3; git checkout -qb fix-3rd-party)
 mkdir broken; echo 'gitdir: /nosuch' > broken/.git
 (init moved; mkdir ../outside; echo secret > ../outside/a.lua; rm -r src/deep; ln -s ../../outside src/deep)
 (init bom; printf '\357\273\277one\n' > b; git add b; git commit -qm2;
@@ -43,7 +47,7 @@ local function workspace(id, live, folder)
     tabs = { { id = 'tab' .. id, root = { content = { terminal = id } } } } }
 end
 for _, name in ipairs({ 'one', 'clean', 'many', 'wide', 'outer/tasks', 'mainline', 'empty', 'nosuch',
-  'broken', 'moved', 'bom' }) do
+  'broken', 'moved', 'bom', 'task' }) do
   workspace(name:gsub('/', '-'), tmp .. '/' .. name)
 end
 workspace('deep', tmp .. '/one/src/deep')
@@ -57,6 +61,10 @@ core.call = function(method, _, callback)
     callback(method == 'machine.list' and { machines = {} } or { version = 1, value = { spaces = spaces } })
   end)
 end
+
+local asked
+vim.ui.select = function(items, opts, choice) asked = { items = items, prompt = opts.prompt, choice = choice } end
+local function labels() return vim.tbl_map(function(item) return item.label end, asked.items) end
 
 local vimuxia = require('vimuxia')
 local home = api.nvim_get_current_buf()
@@ -162,10 +170,13 @@ tree('many')
 eq({ ' ▾ a  vs main', '   ? x', ' ▾ b  vs main', '   ? inner', '   ? x' }, body())
 press('D')
 tree('wide')
-assert(find('11 repos') and find('Too many'))
+eq({ ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
+assert(asked.prompt:find('too wide'))
+eq(14, #asked.items)
 press('D')
 tree('nosuch')
-assert(find('Folder not found'))
+assert(find('Folder not found') and asked.prompt:find('not found'))
+eq({ 'Type a path…' }, labels())
 press('D')
 tree('broken')
 eq({ ' broken: broken repo' }, body())
@@ -184,7 +195,89 @@ eq({ 'one', 'two' }, lines(content))
 api.nvim_set_current_win(side)
 press('D')
 
+local function answer(label)
+  local i = vim.fn.index(labels(), label) + 1
+  assert(i > 0, 'no answer ' .. label)
+  local choice = asked
+  asked = nil
+  choice.choice(choice.items[i])
+  wait(function() return not find('Loading') end, 'scan')
+end
+local function path(name) return vim.fn.fnamemodify(tmp .. '/' .. name, ':~') end
+asked = nil
+tree('task')
+eq(' Mixed tickets: ABC-1, ABC-2', lines()[3])
+assert(find('t1') and find('t2'))
+eq({ 'Show this diff once anyway', 'Type a path…', vim.fn.fnamemodify(tmp, ':~'), path('task'), path('task/t1'),
+  path('task/t2'), path('task/t3') }, labels())
+answer('Show this diff once anyway')
+eq(nil, asked)
+assert(find('t1') and not find('Mixed'))
+press('D')
+tree('task')
+assert(find('Mixed'))
+answer(path('task'))
+eq(' Local, 3 repos, saved', lines()[2])
+press('D')
+asked = nil
+tree('task')
+eq(nil, asked)
+eq(' Local, 3 repos, saved', lines()[2])
+press('f')
+vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
+answer('Type a path…')
+assert(find('Folder not found') and asked)
+press('r')
+wait(function() return not find('Loading') end, 'scan')
+press('D')
+tree('task')
+eq(' Local, 3 repos, saved', lines()[2])
+press('f')
+answer('Forget the saved folder, follow the terminal')
+assert(find('Mixed'))
+press('D')
+local state = tmp .. '/state/vimuxia/diff-folders.json'
+vim.fn.writefile({ '{"/other": "/kept"}' }, state)
+tree('task')
+answer(path('task'))
+eq({ ['/other'] = '/kept', ['/stask'] = tmp .. '/task' }, vim.json.decode(vim.fn.readfile(state)[1]))
+press('D')
+terminals.task.foreground.cwd, terminals.task.cwd, spaces[12].folder = '', '', ''
+eq('stask', spaces[12].id)
+tree('task')
+press('f')
+message = nil
+answer('Forget the saved folder, follow the terminal')
+eq(list, api.nvim_win_get_buf(side))
+assert(message:find('no folder'))
+terminals.task.foreground.cwd = tmp .. '/task'
+vim.fn.writefile({ '{"/other": "/ke' }, state)
+tree('task')
+answer(path('task'))
+eq({ '{"/other": "/ke' }, vim.fn.readfile(state .. '.bad'))
+press('D')
+vim.fn.delete(tmp .. '/state', 'rf')
+vim.fn.writefile({}, tmp .. '/state')
+tree('task')
+message = nil
+answer(path('task'))
+assert(message:find('cannot save') and find('t1') and not find('saved'))
+press('D')
+vim.fn.delete(tmp .. '/state')
+
 local exec = core.exec
+core.exec = function(machine, argv, callback)
+  return exec(machine, vim.list_extend({ 'env', 'HOME=' .. tmp .. '/many' }, argv), callback)
+end
+tree('many')
+assert(find('too wide'))
+vim.ui.input = function(_, done) done('~/b') end
+answer('Type a path…')
+eq({ ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 2))
+press('f')
+answer('Forget the saved folder, follow the terminal')
+press('D')
+
 core.exec = function(_, argv, callback) return exec('', argv, callback) end
 local view_row = { machine = 'fake', space = spaces[1], term = terminals.one }
 local real_open = require('vimuxia.diff').open

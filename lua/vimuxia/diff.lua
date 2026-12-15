@@ -9,9 +9,11 @@ local status_hl = { A = 'Added', ['?'] = 'Added', D = 'Removed' }
 local scan_errors = { [3] = 'Folder not found', [4] = 'Git is not installed', [5] = 'No Git repository here' }
 local M = {}
 
--- Output is NUL-separated: "count" n root, then per repository either "bad" path
--- or "repo" path branch base-name base, its files as status/path pairs or "? path", and "end".
+-- Output is NUL-separated: "count" n root, then "wide" and only the repository paths, or
+-- per repository either "bad" path or "repo" path branch base-name base, its files as
+-- status/path pairs or "? path", and "end". A limit of 0 accepts any folder.
 local scan = [==[
+case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" ;; esac
 cd -- "$1" 2>/dev/null || exit 3
 command -v git >/dev/null || exit 4
 export GIT_OPTIONAL_LOCKS=0
@@ -30,8 +32,14 @@ fi
 [ -n "$repos" ] || exit 5
 n=$(printf '%s\n' "$repos" | wc -l)
 printf 'count\0%d\0%s\0' "$n" "$root"
-[ "$n" -le "$2" ] || exit 0
+wide=
+if [ "$2" -gt 0 ]; then
+  home=$(cd && pwd -P)
+  [ "$n" -gt "$2" ] && wide=1
+  for r in "$root" "$repos"; do case $r in / | "$home") wide=1 ;; esac; done
+fi
 printf '%s\n' "$repos" | sort | while IFS= read -r r; do
+  [ -z "$wide" ] || { printf 'wide\0%s\0' "$r"; continue; }
   cd "$r" 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || { printf 'bad\0%s\0' "$r"; continue; }
   name= base=
   for b in origin/HEAD origin/main origin/master origin/develop main master; do
@@ -78,10 +86,11 @@ local function parse_scan(out)
   local result = { count = tonumber(take()), root = take(), repos = {} }
   while true do
     local kind = take()
-    if kind ~= 'repo' and kind ~= 'bad' then return result end
+    if not kind or kind == '' then return result end
+    result.wide = kind == 'wide'
     local repo = { path = take(), children = {}, bad = kind == 'bad' }
     result.repos[#result.repos + 1] = repo
-    if not repo.bad then
+    if kind == 'repo' then
       repo.branch, repo.base_name, repo.base = take(), take(), take()
       for status in take do
         if status == 'end' then break end
@@ -224,7 +233,7 @@ local function draw(tree)
   local machine = tree.machine == '' and 'Local' or tree.machine
   local loading = tree.loading and ' Loading…' or ''
   local repos = scanned and scanned.repos or {}
-  local single = #repos == 1 and not repos[1].bad and repos[1]
+  local single = #repos == 1 and repos[1].base and repos[1]
   local folder = single and single.path or scanned and scanned.root or tree.folder
   add(' DIFF ' .. vim.fs.basename(folder), nil, 'Title')
   if tree.error then
@@ -232,14 +241,10 @@ local function draw(tree)
     add(' ' .. tree.error, nil, 'DiagnosticError')
   elseif not scanned then
     add(' ' .. machine .. loading, nil, 'Comment')
-  elseif scanned.count > max_repos then
-    add((' %s, %d repos'):format(machine, scanned.count) .. loading, nil, 'Comment')
-    add(' Too many repos for one diff.', nil, 'DiagnosticWarn')
-    add(' Select a tab inside a project.', nil, 'DiagnosticWarn')
   else
-    local scope = single and ', vs ' .. single.base_name or (', %d repos'):format(#repos)
-    add(' ' .. machine .. scope .. loading, nil, 'Comment')
-    add('')
+    local scope = single and ', vs ' .. single.base_name or (', %d repos'):format(scanned.count)
+    add(' ' .. machine .. scope .. (tree.saved and ', saved' or '') .. loading, nil, 'Comment')
+    add(tree.reason and ' ' .. tree.reason or '', nil, 'DiagnosticWarn')
     for _, repo in ipairs(repos) do
       local key = repo.path .. '/'
       local name = repo.path:sub(#scanned.root + 2)
@@ -254,8 +259,9 @@ local function draw(tree)
         end
       end
     end
-    if not next(rows) then add(' No changes', nil, 'Comment') end
+    if not next(rows) and not scanned.wide then add(' No changes', nil, 'Comment') end
   end
+  if tree.error or tree.reason then add(' Press f to choose a folder', nil, 'Comment') end
   tree.rows = rows
   vim.bo[tree.buf].modifiable = true
   api.nvim_buf_set_lines(tree.buf, 0, -1, false, lines)
@@ -284,14 +290,115 @@ local function run(view, tree, kind, argv, callback)
   tree.jobs[kind] = job
 end
 
-local function load(view, tree)
+local function saved_folders()
+  local path = vim.fn.stdpath('state') .. '/vimuxia/diff-folders.json'
+  if not vim.uv.fs_stat(path) then return {}, path end
+  local ok, folders = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(path))) end)
+  if ok and type(folders) == 'table' then return folders, path end
+  return {}, path, true
+end
+
+local function save_folder(key, folder)
+  local ok, err = pcall(function()
+    local folders, path, broken = saved_folders()
+    folders[key] = folder
+    vim.fn.mkdir(vim.fs.dirname(path), 'p')
+    if broken then assert(vim.uv.fs_rename(path, path .. '.bad')) end
+    -- Rename, so that another Nvim never reads a partial file.
+    local temp = path .. '.' .. vim.uv.os_getpid()
+    vim.fn.writefile({ vim.json.encode(folders) }, temp)
+    assert(vim.uv.fs_rename(temp, path))
+  end)
+  if not ok then vim.notify('Vimuxia: cannot save the folder: ' .. err, vim.log.levels.ERROR) end
+  return ok
+end
+
+local function scope_problem(scanned)
+  if scanned.wide then return 'Folder is too wide' end
+  local seen, tickets = {}, {}
+  for _, repo in ipairs(scanned.repos) do
+    local ticket = next(repo.children) and repo.branch:match('%f[%w]%a[%a%d]*%-%d+%f[^%w]')
+    ticket = ticket and ticket:upper()
+    if ticket and not seen[ticket] then
+      seen[ticket] = true
+      tickets[#tickets + 1] = ticket
+    end
+  end
+  if #tickets > 1 then return 'Mixed tickets: ' .. table.concat(tickets, ', ') end
+end
+
+-- Every found repository, the folders that lead to it, and one level above a narrow scope.
+local function candidates(scanned)
+  local seen = { [scanned.root] = true }
+  for _, repo in ipairs(scanned.repos) do
+    local path = repo.path
+    while not seen[path] do
+      seen[path] = true
+      if #path > #scanned.root then path = vim.fs.dirname(path) end
+    end
+  end
+  if not scanned.wide then
+    seen[vim.fs.dirname(#scanned.repos == 1 and scanned.repos[1].path or scanned.root)] = true
+  end
+  local folders = vim.tbl_keys(seen)
+  table.sort(folders)
+  return folders
+end
+
+local load
+
+local function choose_folder(view, tree)
+  local function use(folder, save)
+    if view.tree ~= tree then return end
+    tree.folder, tree.any = folder, true
+    load(view, tree, save)
+  end
+  local items = {}
+  local function add(label, action) items[#items + 1] = { label = label, action = action } end
+  if tree.reason then add('Show this diff once anyway', function() use(tree.folder) end) end
+  if tree.saved then
+    add('Forget the saved folder, follow the terminal', function()
+      if view.tree ~= tree then return end
+      save_folder(tree.key, nil)
+      require('vimuxia.sidebar').focus(view, view.agents)
+      M.open(view, tree.row)
+    end)
+  end
+  add('Type a path…', function()
+    local completion = tree.machine == '' and 'dir' or nil
+    vim.ui.input({ prompt = 'Diff folder: ', default = tree.folder, completion = completion }, function(input)
+      if input and vim.trim(input) ~= '' then use(vim.trim(input), true) end
+    end)
+  end)
+  for _, folder in ipairs(tree.scanned and candidates(tree.scanned) or {}) do
+    add(tree.machine == '' and vim.fn.fnamemodify(folder, ':~') or folder, function() use(folder, true) end)
+  end
+  local problem = tree.error or tree.reason
+  vim.ui.select(items, {
+    prompt = (problem and problem .. '. ' or '') .. 'Folder for the diff of this workspace:',
+    format_item = function(item) return item.label end,
+  }, function(item)
+    if item then item.action() end
+  end)
+end
+
+load = function(view, tree, save)
   tree.loading = true
   draw(tree)
-  run(view, tree, 'scan', { 'sh', '-c', scan, 'sh', tree.folder, tostring(max_repos) }, function(result, err)
+  local limit = tostring(tree.any and 0 or max_repos)
+  run(view, tree, 'scan', { 'sh', '-c', scan, 'sh', tree.folder, limit }, function(result, err)
     if result and result.code ~= 0 then err = scan_errors[result.code] or vim.trim(result.stderr) end
-    tree.loading, tree.error = false, err
-    if not err then tree.scanned = parse_scan(result.stdout) end
+    tree.loading, tree.error, tree.reason = false, err, nil
+    if not err then
+      tree.scanned = parse_scan(result.stdout)
+      if not tree.any then tree.reason = scope_problem(tree.scanned) end
+      if save and save_folder(tree.key, tree.scanned.root) then tree.saved = true end
+    end
+    -- Only a folder that is too big makes the scan time out or exceed the output limit.
+    local ask = tree.reason or result and (result.code == 3 or result.code == 5)
+      or err and vim.startswith(err, 'Command ')
     draw(tree)
+    if ask and api.nvim_get_current_win() == view.win then choose_folder(view, tree) end
   end)
 end
 
@@ -325,14 +432,17 @@ end
 
 function M.open(view, row)
   local sidebar = require('vimuxia.sidebar')
-  local folder = folder_of(row, view.terminals or {})
+  local key = row.machine .. '/' .. row.space.id
+  local saved = saved_folders()[key]
+  local folder = saved or folder_of(row, view.terminals or {})
   if type(folder) ~= 'string' or folder == '' then
     vim.notify('Vimuxia: this workspace has no folder', vim.log.levels.INFO)
     return
   end
   local buf = api.nvim_create_buf(false, true)
   local tree = {
-    buf = buf, win = view.win, machine = row.machine, folder = folder,
+    buf = buf, win = view.win, machine = row.machine, key = key, row = row,
+    folder = folder, saved = saved ~= nil, any = saved ~= nil,
     rows = {}, collapsed = {}, jobs = {}, width = api.nvim_win_get_width(view.win),
   }
   view.tree = tree
@@ -355,6 +465,7 @@ function M.open(view, row)
   map('D', 'Back to workspaces', back)
   map('<BS>', 'Back to workspaces', back)
   map('r', 'Scan again', function() load(view, tree) end)
+  map('f', 'Choose the folder for this workspace', function() choose_folder(view, tree) end)
   map('q', 'Close sidebar', function() sidebar.close(view) end)
   api.nvim_create_autocmd('BufWipeout', {
     buffer = buf, once = true,
