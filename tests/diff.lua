@@ -93,7 +93,7 @@ local function tree(name)
   wait(function() return not find('Loading') end, 'scan')
   return at
 end
-local function body() return vim.list_slice(lines(), 4) end
+local function body() return vim.list_slice(lines(), 5) end
 local function diff_windows()
   return vim.tbl_filter(function(win) return vim.wo[win].diff end, api.nvim_tabpage_list_wins(0))
 end
@@ -105,11 +105,11 @@ end
 
 local list = api.nvim_win_get_buf(side)
 local at = tree('one')
-eq({ ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
+eq({ ' ← Workspaces', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
   ' D del', ' ? end', ' ? sp é',
   ' A staged', ' ? tool.py', ' ? we ird' }, lines())
 eq(40, api.nvim_win_get_width(side))
-eq(5, api.nvim_win_get_cursor(side)[1])
+eq(6, api.nvim_win_get_cursor(side)[1])
 
 go('src/deep')
 press('<CR>')
@@ -157,7 +157,9 @@ assert(find('DIFF one'))
 press('<BS>')
 tree('clean')
 eq({ ' No changes' }, body())
-press('D')
+go('← Workspaces')
+press('<CR>')
+eq(list, api.nvim_win_get_buf(side))
 tree('mainline')
 eq({ ' A unpushed' }, body())
 press('D')
@@ -171,7 +173,7 @@ tree('many')
 eq({ ' ▾ a  vs main', '   ? x', ' ▾ b  vs main', '   ? inner', '   ? x' }, body())
 press('D')
 tree('wide')
-eq({ ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
+eq({ ' ← Workspaces', ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
 assert(asked.prompt:find('too wide'))
 eq(14, #asked.items)
 press('D')
@@ -207,7 +209,7 @@ end
 local function path(name) return vim.fn.fnamemodify(tmp .. '/' .. name, ':~') end
 asked = nil
 tree('task')
-eq(' Mixed tickets: ABC-1, ABC-2', lines()[3])
+eq(' Mixed tickets: ABC-1, ABC-2', lines()[4])
 assert(find('t1') and find('t2'))
 eq({ 'Show this diff once anyway', 'Type a path…', vim.fn.fnamemodify(tmp, ':~'), path('task'), path('task/t1'),
   path('task/t2'), path('task/t3') }, labels())
@@ -218,12 +220,12 @@ press('D')
 tree('task')
 assert(find('Mixed'))
 answer(path('task'))
-eq(' Local, 3 repos, saved', lines()[2])
+eq(' Local, 3 repos, saved', lines()[3])
 press('D')
 asked = nil
 tree('task')
 eq(nil, asked)
-eq(' Local, 3 repos, saved', lines()[2])
+eq(' Local, 3 repos, saved', lines()[3])
 press('f')
 vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
 answer('Type a path…')
@@ -232,7 +234,7 @@ press('r')
 wait(function() return not find('Loading') end, 'scan')
 press('D')
 tree('task')
-eq(' Local, 3 repos, saved', lines()[2])
+eq(' Local, 3 repos, saved', lines()[3])
 press('f')
 answer('Forget the saved folder, follow the terminal')
 assert(find('Mixed'))
@@ -275,7 +277,7 @@ tree('many')
 assert(find('too wide'))
 vim.ui.input = function(_, done) done('~/b') end
 answer('Type a path…')
-eq({ ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 2))
+eq({ ' ← Workspaces', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 3))
 press('f')
 answer('Forget the saved folder, follow the terminal')
 press('D')
@@ -434,7 +436,7 @@ press('D')
 go('Local')
 press('<CR>')
 command('VimuxiaDiff! ' .. tmp .. '/many/b')
-eq({ ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 7))
+eq({ ' ← Workspaces', ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 8))
 eq({ tmp .. '/many/' }, vim.fn.getcompletion('VimuxiaDiff ' .. tmp .. '/man', 'cmdline'))
 vimuxia.toggle()
 

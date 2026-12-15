@@ -190,14 +190,14 @@ local function draw(tree)
   local scanned = tree.scanned
   local lines, rows, marks = {}, {}, {}
   local current = tree.rows[api.nvim_win_get_cursor(tree.win)[1]]
-  local selected, first
+  local selected, first, changed
   local function add(line, row, hl, start, length)
     lines[#lines + 1] = line:gsub('%c', ' ')
     if hl then marks[#marks + 1] = { #lines - 1, start or 0, (start or 0) + (length or #line), hl } end
     if not row then return end
     rows[#lines] = row
     if row.file then first = first or #lines end
-    if current and current.key == row.key then selected = #lines end
+    if current and current.key and current.key == row.key then selected = #lines end
   end
   local function fold(label, key, depth)
     local indent = (' '):rep(depth * 2 + 1)
@@ -235,6 +235,7 @@ local function draw(tree)
   local repos = scanned and scanned.repos or {}
   local single = #repos == 1 and repos[1].base and repos[1]
   local folder = single and single.path or scanned and scanned.root or tree.folder
+  add(' ← Workspaces', { back = true }, 'Special')
   add(' DIFF ' .. vim.fs.basename(folder), nil, 'Title')
   if tree.error then
     add(' ' .. machine .. loading, nil, 'Comment')
@@ -249,6 +250,7 @@ local function draw(tree)
       local key = repo.path .. '/'
       local name = repo.path:sub(#scanned.root + 2)
       if name == '' then name = vim.fs.basename(repo.path) end
+      changed = changed or repo.bad or next(repo.children)
       if repo.bad then
         add(' ' .. name .. ': broken repo', { key = key }, 'DiagnosticError')
       elseif next(repo.children) then
@@ -259,7 +261,7 @@ local function draw(tree)
         end
       end
     end
-    if not next(rows) and not scanned.wide then add(' No changes', nil, 'Comment') end
+    if not changed and not scanned.wide then add(' No changes', nil, 'Comment') end
   end
   if tree.error or tree.reason then add(' Press f to choose a folder', nil, 'Comment') end
   tree.rows = rows
@@ -458,16 +460,17 @@ function M.open(view, row, opts)
   api.nvim_win_set_buf(view.win, buf)
   api.nvim_win_set_width(view.win, width)
 
+  local function back() sidebar.focus(view, view.agents) end
   local function enter()
     local item = tree.rows[api.nvim_win_get_cursor(0)[1]]
     if not item then return end
+    if item.back then return back() end
     if item.file then return open_file(view, tree, item.file) end
     tree.collapsed[item.key] = not tree.collapsed[item.key] or nil
     draw(tree)
   end
-  local function back() sidebar.focus(view, view.agents) end
   local map = sidebar.prepare(view, buf, enter)
-  map('<CR>', 'Open diff or fold folder (also click)', enter)
+  map('<CR>', 'Open diff, fold folder or go back (also click)', enter)
   map('D', 'Back to workspaces', back)
   map('<BS>', 'Back to workspaces', back)
   map('r', 'Scan again', function() load(view, tree) end)
