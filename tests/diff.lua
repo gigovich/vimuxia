@@ -23,6 +23,7 @@ init() { git init -q -b main "$1"; cd "$1"; mkdir -p src/deep; echo one > src/de
   git add staged; echo p > tool.py
   printf 'x\0z' > bin; printf 'l\r\nm\r\n' > crlf; echo n > end; echo n > 'sp é'; echo n > "$(printf 'we\nird')")
 (init clean)
+(init long; seq 40 > n; git add n; git commit -qm2; git update-ref refs/heads/main HEAD; sed 's/^20$/new/' n > m; mv m n)
 mkdir many; (cd many; init a; echo x > x); (cd many; init b; echo x > x); git init -q many/b/inner; echo x > many/b/inner/y
 mkdir wide; for i in 1 2 3 4 5 6 7 8 9 10 11; do git init -q wide/$i; done
 git init -q outer; mkdir outer/tasks; (cd outer/tasks; init c; echo x > x)
@@ -47,7 +48,7 @@ local function workspace(id, live, folder)
     tabs = { { id = 'tab' .. id, root = { content = { terminal = id } } } } }
 end
 for _, name in ipairs({ 'one', 'clean', 'many', 'wide', 'outer/tasks', 'mainline', 'empty', 'nosuch',
-  'broken', 'moved', 'bom', 'task' }) do
+  'broken', 'moved', 'bom', 'task', 'long' }) do
   workspace(name:gsub('/', '-'), tmp .. '/' .. name)
 end
 workspace('deep', tmp .. '/one/src/deep')
@@ -93,7 +94,7 @@ local function tree(name)
   wait(function() return not find('Loading') end, 'scan')
   return at
 end
-local function body() return vim.list_slice(lines(), 5) end
+local function body() return vim.list_slice(lines(), 6) end
 local function diff_windows()
   return vim.tbl_filter(function(win) return vim.wo[win].diff end, api.nvim_tabpage_list_wins(0))
 end
@@ -105,12 +106,122 @@ end
 
 local list = api.nvim_win_get_buf(side)
 local at = tree('one')
-eq({ ' ← Workspaces', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
   ' D del', ' ? end', ' ? sp é',
   ' A staged', ' ? tool.py', ' ? we ird' }, lines())
 eq(40, api.nvim_win_get_width(side))
-eq(6, api.nvim_win_get_cursor(side)[1])
+eq(7, api.nvim_win_get_cursor(side)[1])
 
+local function inline(buf)
+  local added, removed, ns = {}, {}, api.nvim_get_namespaces()['vimuxia.inline']
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(buf or api.nvim_win_get_buf(content), ns, 0, -1, { details = true })) do
+    if mark[4].line_hl_group then
+      for line = mark[2], mark[4].end_row do added[#added + 1] = mark[4].line_hl_group .. line + 1 end
+    end
+    for _, line in ipairs(mark[4].virt_lines or {}) do
+      removed[#removed + 1] = (mark[4].virt_lines_above and '^' or '') .. mark[2] + 1 .. vim.trim(line[1][1])
+    end
+  end
+  return { added, removed }
+end
+local function inline_open(pattern, text)
+  go(pattern)
+  press('<CR>')
+  wait(function() return api.nvim_get_current_win() ~= side and lines(content)[1] == text end, 'inline ' .. pattern)
+end
+wait(function() return #diff_windows() == 2 end, 'default view')
+go('View: side by side')
+press('<CR>')
+assert(find('View: inline'))
+eq(find('View'), api.nvim_win_get_cursor(side)[1])
+wait(function() return lines(content)[1] == 'one' end, 'inline preview')
+eq(side, api.nvim_get_current_win())
+eq(2, #api.nvim_tabpage_list_wins(0))
+eq({ { 'DiffAdd2' }, {} }, inline())
+inline_open('del', 'gone')
+eq({ { 'DiffDelete1' }, {} }, inline())
+inline_open('a%.lua', 'one')
+local edited_file = api.nvim_get_current_buf()
+eq(tmp .. '/one/src/deep/a.lua', api.nvim_buf_get_name(0))
+eq(2, api.nvim_win_get_cursor(0)[1])
+api.nvim_buf_set_lines(0, 0, -1, false, { 'x', 'two', 'three' })
+api.nvim_exec_autocmds('TextChanged', { buffer = 0 })
+eq({ { 'DiffAdd1', 'DiffAdd2', 'DiffAdd3' }, { '^1one' } }, inline())
+api.nvim_buf_set_lines(0, 0, -1, false, { 'zero', 'one', 'two' })
+api.nvim_exec_autocmds('TextChanged', { buffer = 0 })
+eq({ { 'DiffAdd1', 'DiffAdd3' }, {} }, inline())
+local long = vim.fn.map(vim.fn.range(1, 40), 'string(v:val)')
+long[20] = 'one'
+api.nvim_buf_set_lines(0, 0, -1, false, long)
+api.nvim_exec_autocmds('TextChanged', { buffer = 0 })
+eq(-1, vim.fn.foldclosed(1))
+api.nvim_buf_set_lines(0, 0, -1, false, { 'zero', 'one', 'two' })
+api.nvim_exec_autocmds('TextChanged', { buffer = 0 })
+press('<BS>')
+eq(side, api.nvim_get_current_win())
+api.nvim_set_current_win(content)
+press('gg]c')
+eq(3, api.nvim_win_get_cursor(0)[1])
+press('[c')
+eq(1, api.nvim_win_get_cursor(0)[1])
+api.nvim_buf_set_lines(0, 0, -1, false, { '' })
+api.nvim_exec_autocmds('TextChanged', { buffer = 0 })
+eq({ {}, { '^1one' } }, inline())
+vim.cmd('edit!')
+api.nvim_win_set_cursor(0, { 1, 0 })
+go('a%.lua')
+press('<CR>')
+eq(content, api.nvim_get_current_win())
+eq(1, api.nvim_win_get_cursor(0)[1])
+go('a%.lua')
+press('s')
+assert(find('View: side by side'))
+eq(side, api.nvim_get_current_win())
+eq(2, #diff_windows())
+eq({ {}, {} }, inline(edited_file))
+eq(1, api.nvim_win_get_cursor(content)[1])
+press('s')
+eq(1, api.nvim_win_get_cursor(content)[1])
+local function ours() end
+vim.keymap.set('n', ']c', ours, { buffer = edited_file })
+go('staged')
+press('<CR><CR>')
+wait(function() return lines(content)[1] == 's' end, 'double Enter')
+eq('staged', vim.fs.basename(api.nvim_buf_get_name(0)))
+api.nvim_buf_call(edited_file, function()
+  eq(ours, vim.fn.maparg(']c', 'n', false, true).callback)
+  eq({}, vim.fn.maparg('[c', 'n', false, true))
+  eq({}, vim.fn.maparg('<BS>', 'n', false, true))
+end)
+vim.cmd('enew | bdelete staged')
+api.nvim_set_current_win(side)
+press('D')
+eq(list, api.nvim_win_get_buf(side))
+api.nvim_win_set_buf(content, home)
+tree('one')
+press('s')
+press('D')
+local function folds()
+  return api.nvim_win_call(content, function()
+    return { vim.fn.foldclosedend(1), vim.fn.foldclosed(14), vim.fn.foldclosed(26), vim.fn.foldclosed(27) }
+  end)
+end
+local method = vim.wo[content].foldmethod
+tree('long')
+open(' n$')
+eq({ 13, -1, -1, 27 }, folds())
+go('View')
+press('<CR>')
+wait(function() return #diff_windows() == 0 end, 'inline folds')
+eq({ 13, -1, -1, 27 }, folds())
+api.nvim_win_call(content, function() vim.cmd('1foldopen') end)
+api.nvim_exec_autocmds('TextChanged', { buffer = api.nvim_win_get_buf(content) })
+eq({ -1, -1, -1, 27 }, folds())
+press('s')
+press('D')
+eq(method, vim.wo[content].foldmethod)
+vim.cmd('bwipeout ' .. edited_file)
+tree('one')
 wait(function() return #diff_windows() == 2 end, 'first preview')
 eq(side, api.nvim_get_current_win())
 eq({ 'one', 'two' }, lines(content))
@@ -145,6 +256,13 @@ eq(tmp .. '/one/src/deep/a.lua', api.nvim_buf_get_name(0))
 local base = vim.tbl_filter(function(win) return win ~= content end, wins)[1]
 eq({ 'one' }, lines(base))
 eq({ 'one', 'two' }, lines(content))
+for _, win in ipairs(wins) do
+  api.nvim_set_current_win(win)
+  press('<BS>')
+  eq(side, api.nvim_get_current_win())
+end
+eq(2, #diff_windows())
+eq('', vim.fn.maparg('<BS>', 'i'))
 
 open('del')
 eq({ '' }, lines(content))
@@ -195,7 +313,7 @@ tree('many')
 eq({ ' ▾ a  vs main', '   ? x', ' ▾ b  vs main', '   ? inner', '   ? x' }, body())
 press('D')
 tree('wide')
-eq({ ' ← Workspaces', ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
 assert(asked.prompt:find('too wide'))
 eq(14, #asked.items)
 press('D')
@@ -231,7 +349,7 @@ end
 local function path(name) return vim.fn.fnamemodify(tmp .. '/' .. name, ':~') end
 asked = nil
 tree('task')
-eq(' Mixed tickets: ABC-1, ABC-2', lines()[4])
+eq(' Mixed tickets: ABC-1, ABC-2', lines()[5])
 assert(find('t1') and find('t2'))
 eq({ 'Show this diff once anyway', 'Type a path…', vim.fn.fnamemodify(tmp, ':~'), path('task'), path('task/t1'),
   path('task/t2'), path('task/t3') }, labels())
@@ -242,12 +360,12 @@ press('D')
 tree('task')
 assert(find('Mixed'))
 answer(path('task'))
-eq(' Local, 3 repos, saved', lines()[3])
+eq(' Local, 3 repos, saved', lines()[4])
 press('D')
 asked = nil
 tree('task')
 eq(nil, asked)
-eq(' Local, 3 repos, saved', lines()[3])
+eq(' Local, 3 repos, saved', lines()[4])
 press('f')
 vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
 answer('Type a path…')
@@ -256,7 +374,7 @@ press('r')
 wait(function() return not find('Loading') end, 'scan')
 press('D')
 tree('task')
-eq(' Local, 3 repos, saved', lines()[3])
+eq(' Local, 3 repos, saved', lines()[4])
 press('f')
 answer('Forget the saved folder, follow the terminal')
 assert(find('Mixed'))
@@ -299,7 +417,7 @@ tree('many')
 assert(find('too wide'))
 vim.ui.input = function(_, done) done('~/b') end
 answer('Type a path…')
-eq({ ' ← Workspaces', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 3))
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 4))
 press('f')
 answer('Forget the saved folder, follow the terminal')
 press('D')
@@ -502,7 +620,7 @@ press('D')
 go('Local')
 press('<CR>')
 command('VimuxiaDiff! ' .. tmp .. '/many/b')
-eq({ ' ← Workspaces', ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 8))
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 9))
 eq({ tmp .. '/many/' }, vim.fn.getcompletion('VimuxiaDiff ' .. tmp .. '/man', 'cmdline'))
 vimuxia.toggle()
 

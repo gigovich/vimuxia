@@ -1,10 +1,13 @@
 local api = vim.api
 local core = require('vimuxia.herdr')
+local inline = require('vimuxia.inline')
 local spaces = require('vimuxia.spaces')
 local terminal = require('vimuxia.terminal')
 local ns = api.nvim_create_namespace('vimuxia.diff')
 local max_repos = 10
 local width = 40
+local side_by_side = true
+local window_options = { 'winbar', 'foldenable', 'foldexpr', 'foldlevel', 'foldmethod' }
 local status_hl = { A = 'Added', ['?'] = 'Added', D = 'Removed' }
 local scan_errors = { [3] = 'Folder not found', [4] = 'Git is not installed', [5] = 'No Git repository here' }
 local M = {}
@@ -112,12 +115,16 @@ local function parse_pair(out)
   return rest:sub(1, size), kind, current
 end
 
-local function scratch(text, path)
-  local buf = api.nvim_create_buf(false, true)
+local function to_lines(text)
   text = text:gsub('^\239\187\191', ''):gsub('\n$', '')
   local lines = vim.split(text, '\n', { plain = true })
   for i, line in ipairs(lines) do lines[i] = line:gsub('\r$', '') end
-  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  return lines
+end
+
+local function scratch(text, path)
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, to_lines(text))
   vim.bo[buf].bufhidden, vim.bo[buf].modifiable = 'wipe', false
   vim.bo[buf].filetype = vim.filetype.match({ buf = buf, filename = path }) or ''
   return buf
@@ -128,11 +135,13 @@ local function close_diff(tree)
   tree.diff = nil
   if not diff then return end
   local win, previous = diff.win, diff.previous
+  if diff.clear then diff.clear() end
+  if diff.unmap then diff.unmap() end
   -- Closing fails when the user has left only this window open.
   pcall(api.nvim_win_close, diff.base_win, true)
   if diff.sizes and #api.nvim_tabpage_list_wins(0) == diff.windows then vim.cmd(diff.sizes) end
   if api.nvim_win_is_valid(win) then
-    api.nvim_win_call(win, vim.cmd.diffoff)
+    if diff.base_win then api.nvim_win_call(win, vim.cmd.diffoff) end
     -- Leave the window alone if the user has opened something else in it.
     if api.nvim_win_get_buf(win) == diff.buf then
       for name, value in pairs(diff.options) do vim.wo[win][0][name] = value end
@@ -152,17 +161,27 @@ local function close_diff(tree)
   end
 end
 
-local function open_diff(view, tree, file, base, kind, current, focus)
+-- A preview is plain text, so browsing does not load files or start language servers.
+local function open_diff(view, tree, file, base, kind, current, editable)
   local last = tree.diff and tree.diff.win
   close_diff(tree)
-  -- A preview is plain text, so browsing does not load files or start language servers.
-  local is_local = focus and tree.machine == '' and kind == 'file'
-  local buf = is_local and vim.fn.bufadd(file.repo.path .. '/' .. file.path) or scratch(current, file.path)
+  local is_local = editable and tree.machine == '' and kind == 'file'
+  local deleted = kind == 'none' and not side_by_side
+  local buf = is_local and vim.fn.bufadd(file.repo.path .. '/' .. file.path)
+    or scratch(deleted and base or current, file.path)
   local content = last and api.nvim_win_is_valid(last) and last or terminal.content_window(view.win)
   local win = content or api.nvim_open_win(scratch('', ''), false, { split = 'right', win = view.win })
   local previous = api.nvim_win_get_buf(win)
-  local diff = { win = win, buf = buf, created = not content, previous = previous, options = {} }
+  local diff = {
+    win = win, buf = buf, created = not content, previous = previous, options = {},
+    file = file, editable = editable,
+  }
   tree.diff = diff
+  diff.reopen = function()
+    local keep = editable and api.nvim_win_is_valid(win) and api.nvim_win_call(win, vim.fn.winsaveview)
+    open_diff(view, tree, file, base, kind, current, editable)
+    if keep and tree.diff then api.nvim_win_call(tree.diff.win, function() vim.fn.winrestview(keep) end) end
+  end
   -- A history buffer would be wiped here and could not come back.
   diff.bufhidden = vim.bo[previous].bufhidden
   vim.bo[previous].bufhidden = 'hide'
@@ -172,22 +191,32 @@ local function open_diff(view, tree, file, base, kind, current, focus)
     close_diff(tree)
     return vim.notify('Vimuxia: ' .. err, vim.log.levels.ERROR)
   end
+  local old = base
   if is_local then
     vim.bo[buf].buflisted = true
     -- An agent may have changed a file that is already loaded.
     vim.cmd.checktime(buf)
     local encoding = vim.bo[buf].fileencoding
-    if encoding ~= '' and encoding ~= 'utf-8' then base = vim.iconv(base, encoding, 'utf-8') or base end
+    if encoding ~= '' and encoding ~= 'utf-8' then old = vim.iconv(base, encoding, 'utf-8') or base end
   end
-  diff.options = { foldenable = vim.wo[win].foldenable, winbar = vim.wo[win].winbar }
+  local keys = { ['<BS>'] = { 'Back to changed files', function() api.nvim_set_current_win(view.win) end } }
+  diff.unmap = inline.map(buf, keys)
+  for _, name in ipairs(window_options) do diff.options[name] = vim.wo[win][name] end
+  local path = file.path:gsub('%c', ' '):gsub('%%', '%%%%')
+  local base_name = file.repo.base_name:gsub('%%', '%%%%')
+  if not side_by_side then
+    vim.wo[win][0].winbar = ' ' .. path .. '  vs ' .. base_name
+    if deleted then return inline.show_deleted(buf) end
+    diff.clear = inline.show(win, buf, to_lines(old))
+    return
+  end
   -- 'equalalways' resizes other splits when the base window opens and closes.
   diff.sizes, diff.windows = vim.fn.winrestcmd(), #api.nvim_tabpage_list_wins(0)
-  diff.base_win = api.nvim_open_win(scratch(base, file.path), false, { split = 'left', win = win })
-  local path = file.path:gsub('%c', ' '):gsub('%%', '%%%%')
-  vim.wo[diff.base_win][0].winbar = ' ' .. file.repo.base_name:gsub('%%', '%%%%') .. ': ' .. path
+  diff.base_win = api.nvim_open_win(scratch(old, file.path), false, { split = 'left', win = win })
+  inline.map(api.nvim_win_get_buf(diff.base_win), keys)
+  vim.wo[diff.base_win][0].winbar = ' ' .. base_name .. ': ' .. path
   vim.wo[win][0].winbar = ' ' .. path
   for _, side in ipairs({ diff.base_win, win }) do api.nvim_win_call(side, vim.cmd.diffthis) end
-  if focus then api.nvim_set_current_win(win) end
 end
 
 local function draw(tree)
@@ -240,7 +269,9 @@ local function draw(tree)
   local repos = scanned and scanned.repos or {}
   local single = #repos == 1 and repos[1].base and repos[1]
   local folder = single and single.path or scanned and scanned.root or tree.folder
-  add(' ← Workspaces', { back = true }, 'Special')
+  add(' ← Workspaces', { action = tree.back }, 'Special')
+  local mode = side_by_side and 'side by side' or 'inline'
+  add(' ⇄ View: ' .. mode .. '  [s]', { key = 'view', action = tree.switch }, 'Special')
   add(' DIFF ' .. vim.fs.basename(folder), nil, 'Title')
   if tree.error then
     add(' ' .. machine .. loading, nil, 'Comment')
@@ -352,6 +383,11 @@ local function candidates(scanned)
 end
 
 local function open_file(view, tree, file, focus)
+  local diff = tree.diff
+  if focus and diff and diff.file == file and diff.editable and api.nvim_win_is_valid(diff.win)
+    and api.nvim_win_get_buf(diff.win) == diff.buf then
+    return api.nvim_set_current_win(diff.win)
+  end
   tree.shown, tree.opened = file.key, focus
   local argv = { 'sh', '-c', pair, 'sh', file.repo.path, file.repo.base, file.path }
   run(view, tree, 'pair', argv, function(result, err)
@@ -370,6 +406,7 @@ local function open_file(view, tree, file, focus)
     local text = kind ~= 'dir' and not (base .. current):find('\0', 1, true)
     if text then
       open_diff(view, tree, file, base, kind, current, focus)
+      if focus and tree.diff then api.nvim_set_current_win(tree.diff.win) end
     elseif not focus then
       close_diff(tree)
     elseif kind == 'dir' then
@@ -493,11 +530,16 @@ function M.open(view, row, opts)
   api.nvim_win_set_buf(view.win, buf)
   api.nvim_win_set_width(view.win, width)
 
-  local function back() sidebar.focus(view, view.agents) end
+  function tree.back() sidebar.focus(view, view.agents) end
+  function tree.switch()
+    side_by_side = not side_by_side
+    draw(tree)
+    if tree.diff then tree.diff.reopen() end
+  end
   local function enter()
     local item = tree.rows[api.nvim_win_get_cursor(0)[1]]
     if not item then return end
-    if item.back then return back() end
+    if item.action then return item.action() end
     if item.file then return open_file(view, tree, item.file, true) end
     tree.collapsed[item.key] = not tree.collapsed[item.key] or nil
     draw(tree)
@@ -507,10 +549,11 @@ function M.open(view, row, opts)
     -- Moving to a file already previews it.
     if item and not item.file then enter() end
   end)
-  map('<CR>', 'Go to the diff, fold folder or go back', enter)
+  map('<CR>', 'Go to the diff, or use the selected line', enter)
   api.nvim_create_autocmd('CursorMoved', { buffer = buf, callback = function() preview(view, tree) end })
-  map('D', 'Back to workspaces', back)
-  map('<BS>', 'Back to workspaces', back)
+  map('D', 'Back to workspaces', tree.back)
+  map('<BS>', 'Back to workspaces', tree.back)
+  map('s', 'Switch between side by side and inline', tree.switch)
   map('r', 'Scan again', function() load(view, tree) end)
   map('f', 'Choose the folder for this workspace', function() choose_folder(view, tree) end)
   map('q', 'Close sidebar', function() sidebar.close(view) end)
