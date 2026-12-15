@@ -328,6 +328,11 @@ end, { '', '/b', '/b/w', '/b/w/t', '/b/w/t/x', '/b/w/t/x/uptime' }))
 asked = nil
 tree('nosuch')
 wait(function() return asked and asked.prompt:find('not found') end, 'home folders')
+eq({ 'Type a path…', 'Search the home folder…' }, labels())
+local no_repo = asked
+asked = nil
+no_repo.choice(no_repo.items[2])
+wait(function() return asked end, 'home folders')
 eq(home_labels, labels())
 eq('/b', (function()
   local item = { item = asked.items[3] }
@@ -360,6 +365,7 @@ api.nvim_set_current_win(side)
 press('D')
 
 local function answer(label)
+  wait(function() return asked end, 'question')
   local i = vim.fn.index(labels(), label) + 1
   assert(i > 0, 'no answer ' .. label)
   local choice = asked
@@ -388,9 +394,27 @@ tree('task')
 eq(nil, asked)
 eq(' Local, 3 repos, saved', lines()[4])
 press('f')
+answer(path('task/t1'))
+assert(find('DIFF t1') and find('saved'))
+local slow_exec, notify, warned = core.exec, vim.notify, nil
+core.exec = function(_, _, callback) return slow_exec('', { 'true' }, function() callback(nil, 'Command timed out') end) end
+vim.notify = function(text) warned = text end
+press('f')
+press('f')
+eq(nil, asked)
+wait(function() return asked end, 'failed search')
+eq('Vimuxia: Command timed out', warned)
+eq('Search the home folder…', labels()[3])
+core.exec, vim.notify, asked = slow_exec, notify, nil
+press('f')
+wait(function() return asked end, 'workspace folders')
+assert(vim.tbl_contains(labels(), path('task/t3')))
+answer(path('task'))
+press('f')
 vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
 answer('Type a path…')
-assert(find('Folder not found') and asked)
+assert(find('Folder not found'))
+wait(function() return asked end, 'question')
 assert(vim.tbl_contains(labels(), path('task/t1')))
 press('r')
 asked = nil
@@ -401,6 +425,7 @@ assert(find('Folder not found'))
 press('D')
 tree('task')
 eq(' Local, 3 repos, saved', lines()[4])
+asked = nil
 press('f')
 answer('Forget the saved folder, follow the terminal')
 assert(find('Mixed'))
@@ -444,6 +469,7 @@ assert(find('too wide'))
 vim.ui.input = function(_, done) done('~/b') end
 answer('Type a path…')
 eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 4))
+asked = nil
 press('f')
 answer('Forget the saved folder, follow the terminal')
 press('D')

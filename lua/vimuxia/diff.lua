@@ -12,9 +12,10 @@ local status_hl = { A = 'Added', ['?'] = 'Added', D = 'Removed' }
 local scan_errors = { [3] = 'Folder not found', [4] = 'Git is not installed', [5] = 'No Git repository here' }
 local M = {}
 
--- Output is NUL-separated: the root, then per repository "wide" path, "bad" path
+-- Output is NUL-separated: the root, then per repository "wide", "list" or "bad" and its path,
 -- or "repo" path branch base-name base, its files as
--- status/path pairs or "? path", and "end". A limit of 0 accepts any folder.
+-- status/path pairs or "? path", and "end". A limit of 0 accepts any folder,
+-- and -1 only lists the repositories.
 -- A third argument also lists repositories inside repositories.
 local scan = [==[
 case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" "$3" "$4" ;; esac
@@ -40,12 +41,13 @@ fi
 n=$(printf '%s\n' "$repos" | wc -l)
 printf '%s\0' "$root"
 wide=
-if [ "$2" -gt 0 ]; then
-  [ "$n" -gt "$2" ] && wide=1
-  for r in "$root" "$repos"; do case $r in / | "$home") wide=1 ;; esac; done
+if [ "$2" -ne 0 ]; then
+  [ "$n" -gt "$2" ] && wide=wide
+  [ "$2" -lt 0 ] && wide=list
+  for r in "$root" "$repos"; do case $r in / | "$home") wide=wide ;; esac; done
 fi
 printf '%s\n' "$repos" | sort | while IFS= read -r r; do
-  [ -z "$wide" ] || { printf 'wide\0%s\0' "$r"; continue; }
+  [ -z "$wide" ] || { printf '%s\0%s\0' "$wide" "$r"; continue; }
   cd "$r" 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || { printf 'bad\0%s\0' "$r"; continue; }
   name= base=
   for b in origin/HEAD origin/main origin/master origin/develop main master; do
@@ -376,7 +378,7 @@ local function candidates(scanned)
       if #path > #scanned.root then path = vim.fs.dirname(path) end
     end
   end
-  if not scanned.wide then
+  if not scanned.wide and #scanned.repos <= max_repos then
     seen[vim.fs.dirname(#scanned.repos == 1 and scanned.repos[1].path or scanned.root)] = true
   end
   local folders = vim.tbl_keys(seen)
@@ -440,25 +442,28 @@ local function scan_command(folder, limit, nested, depth)
   return { 'sh', '-c', scan, 'sh', folder, tostring(limit), nested and '1' or '', tostring(depth) }
 end
 
--- Offers the "found" repositories. A big folder is searched deeper than for a diff, and
--- without any repository the home folder is searched.
-local function choose_folder(view, tree, found)
-  local scanned = tree.scanned
-  if not found and not tree.jobs.scan then
-    local missing = tree.error == scan_errors[3] or tree.error == scan_errors[5]
-    local from = scanned and scanned.wide and scanned.root ~= '/' and scanned.root
-      or not scanned and missing and '~'
-    if from then
-      run(view, tree, 'scan', scan_command(from, max_repos, true, 6), function(result)
-        draw(tree)
-        if api.nvim_get_current_win() ~= view.win then return end
-        local ok = result and result.code == 0
-        choose_folder(view, tree, ok and parse_scan(result.stdout) or scanned or { repos = {} })
-      end)
-      return draw(tree)
-    end
-  end
-  found = found or scanned
+local choose_folder
+
+-- Lists repositories without comparing them, and deeper than for a diff.
+local function search(view, tree, from)
+  run(view, tree, 'scan', scan_command(from, -1, true, 6), function(result, err)
+    draw(tree)
+    if err then vim.notify('Vimuxia: ' .. err, vim.log.levels.ERROR) end
+    if api.nvim_get_current_win() ~= view.win then return end
+    local known = err and tree.folder == tree.cwd and tree.scanned
+    choose_folder(view, tree, result and result.code == 0 and parse_scan(result.stdout) or known or { repos = {} })
+  end)
+  tree.search = tree.jobs.scan
+  draw(tree)
+end
+
+choose_folder = function(view, tree, found)
+  if not found and tree.search and tree.jobs.scan == tree.search then return end
+  -- The error and the scan belong to the shown folder, which can be a saved one.
+  local same = tree.folder == tree.cwd
+  local failed = same and tree.error and tree.error ~= scan_errors[3] and tree.error ~= scan_errors[5]
+  if not found and not failed and not tree.jobs.scan and tree.cwd ~= '/' then return search(view, tree, tree.cwd) end
+  found = found or same and tree.scanned or { repos = {} }
   local function use(folder, save)
     if view.tree ~= tree then return end
     tree.folder, tree.any = folder, true
@@ -481,7 +486,8 @@ local function choose_folder(view, tree, found)
       if input and vim.trim(input) ~= '' then use(vim.trim(input), true) end
     end)
   end)
-  for _, folder in ipairs(found and found.root and candidates(found) or {}) do
+  if not found.root then add('Search the home folder…', function() search(view, tree, '~') end) end
+  for _, folder in ipairs(found.root and candidates(found) or {}) do
     add(tree.machine == '' and vim.fn.fnamemodify(folder, ':~') or folder, function() use(folder, true) end)
   end
   local problem = tree.error or tree.reason
@@ -532,11 +538,12 @@ function M.open(view, row, opts)
   local sidebar = require('vimuxia.sidebar')
   local key = row.space and row.machine .. '/' .. row.space.id
   local saved = key and not opts.folder and saved_folders()[key] or nil
-  local folder = opts.folder or saved or folder_of(row, view.terminals or {})
+  local cwd = opts.folder or folder_of(row, view.terminals or {})
   if row.machine == '' and opts.cwd then
-    folder = folder or opts.cwd
-    if not folder:match('^[~/]') then folder = vim.fs.normalize(vim.fs.joinpath(opts.cwd, folder)) end
+    cwd = cwd or opts.cwd
+    if not cwd:match('^[~/]') then cwd = vim.fs.normalize(vim.fs.joinpath(opts.cwd, cwd)) end
   end
+  local folder = saved or cwd
   if type(folder) ~= 'string' or folder == '' then
     vim.notify('Vimuxia: no folder to compare here', vim.log.levels.INFO)
     return
@@ -544,7 +551,8 @@ function M.open(view, row, opts)
   local buf = api.nvim_create_buf(false, true)
   local tree = {
     buf = buf, win = view.win, machine = row.machine, key = key, row = row,
-    folder = folder, saved = saved ~= nil, any = saved ~= nil, nested = opts.nested,
+    folder = folder, cwd = cwd and cwd ~= '' and cwd or folder,
+    saved = saved ~= nil, any = saved ~= nil, nested = opts.nested,
     rows = {}, collapsed = {}, jobs = {}, width = api.nvim_win_get_width(view.win),
   }
   view.tree = tree
