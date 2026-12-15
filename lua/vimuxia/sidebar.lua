@@ -176,6 +176,34 @@ local function try_pick(view)
   pick(view)
 end
 
+-- Returns nothing until the layout of the terminal's machine is known.
+local function active_row(view)
+  local address = terminal.active
+  if not address then return { machine = '' } end
+  local machine = address:match('^([^/]+)/') or ''
+  local prefix = machine == '' and '' or machine .. '/'
+  if #view.hosts == 0 then return end
+  local row = { machine = machine, term = view.terminals and view.terminals[address] }
+  for _, host in ipairs(view.hosts) do
+    if host.name == machine then
+      if host.state == 'connected' and not host.spaces and not host.error then return end
+      for _, space in ipairs(host.spaces or {}) do
+        spaces.each(space, function(id) if prefix .. id == address then row.space = space end end)
+      end
+    end
+  end
+  return row
+end
+
+local function try_diff(view)
+  local row = active_row(view)
+  if not row and not view.error then return end
+  local opts = view.diff_pending
+  view.diff_pending = nil
+  if view.error then return vim.notify('Vimuxia: ' .. view.error, vim.log.levels.ERROR) end
+  if api.nvim_get_current_win() == view.win then diff.open(view, row, opts) end
+end
+
 rebuild = function(view)
   local pos = view.win and api.nvim_win_get_cursor(view.win)[1] or 1
   local current = view.rows[pos]
@@ -319,6 +347,7 @@ local function render(view)
   end
   rebuild(view)
   if view.find_pending then try_pick(view) end
+  if view.diff_pending then try_diff(view) end
 end
 
 local function connect(view)
@@ -422,6 +451,13 @@ function M.find(view, on_show)
     connect(view)
   end
   try_pick(view)
+end
+
+function M.diff(view, opts)
+  local row = opts.selected and view.rows[api.nvim_win_get_cursor(view.win)[1]]
+  if row then return diff.open(view, row, opts) end
+  view.diff_pending = opts
+  try_diff(view)
 end
 
 local function show_help(bindings)

@@ -23,7 +23,7 @@ init() { git init -q -b main "$1"; cd "$1"; mkdir -p src/deep; echo one > src/de
   git add staged; echo p > tool.py
   printf 'x\0z' > bin; printf 'l\r\nm\r\n' > crlf; echo n > end; echo n > 'sp é'; echo n > "$(printf 'we\nird')")
 (init clean)
-mkdir many; (cd many; init a; echo x > x); (cd many; init b; echo x > x); git init -q many/b/inner
+mkdir many; (cd many; init a; echo x > x); (cd many; init b; echo x > x); git init -q many/b/inner; echo x > many/b/inner/y
 mkdir wide; for i in 1 2 3 4 5 6 7 8 9 10 11; do git init -q wide/$i; done
 git init -q outer; mkdir outer/tasks; (cd outer/tasks; init c; echo x > x)
 git init -q -b main mainline; (cd mainline; git commit -q --allow-empty -m1
@@ -62,6 +62,7 @@ core.call = function(method, _, callback)
   end)
 end
 
+local state = tmp .. '/state/vimuxia/diff-folders.json'
 local asked
 vim.ui.select = function(items, opts, choice) asked = { items = items, prompt = opts.prompt, choice = choice } end
 local function labels() return vim.tbl_map(function(item) return item.label end, asked.items) end
@@ -236,7 +237,7 @@ press('f')
 answer('Forget the saved folder, follow the terminal')
 assert(find('Mixed'))
 press('D')
-local state = tmp .. '/state/vimuxia/diff-folders.json'
+vim.fn.mkdir(tmp .. '/state/vimuxia', 'p')
 vim.fn.writefile({ '{"/other": "/kept"}' }, state)
 tree('task')
 answer(path('task'))
@@ -249,7 +250,7 @@ press('f')
 message = nil
 answer('Forget the saved folder, follow the terminal')
 eq(list, api.nvim_win_get_buf(side))
-assert(message:find('no folder'))
+assert(message:find('no folder to compare'))
 terminals.task.foreground.cwd = tmp .. '/task'
 vim.fn.writefile({ '{"/other": "/ke' }, state)
 tree('task')
@@ -264,6 +265,7 @@ answer(path('task'))
 assert(message:find('cannot save') and find('t1') and not find('saved'))
 press('D')
 vim.fn.delete(tmp .. '/state')
+vim.fn.mkdir(tmp .. '/state/vimuxia', 'p')
 
 local exec = core.exec
 core.exec = function(machine, argv, callback)
@@ -391,5 +393,62 @@ open('crlf')
 api.nvim_set_current_win(side)
 press('q')
 wait(function() return stopped end, 'Core disconnected')
+
+vim.cmd('runtime plugin/vimuxia.lua')
+local function command(text)
+  vim.cmd(text)
+  side = vim.fn.win_getid(1)
+  wait(function() return find('DIFF') and not find('Loading') end, text)
+end
+content = api.nvim_get_current_win()
+vim.cmd.lcd(tmp .. '/clean')
+command('VimuxiaDiff')
+assert(find('DIFF clean') and find('No changes'))
+press('D')
+api.nvim_set_current_win(content)
+vim.cmd.lcd(tmp .. '/many')
+command('VimuxiaDiff')
+assert(find('DIFF many'))
+api.nvim_set_current_win(content)
+command('VimuxiaDiff a')
+assert(find('DIFF a') and find('x$'))
+press('D')
+require('vimuxia.terminal').active = 'one'
+api.nvim_set_current_win(content)
+command('VimuxiaDiff')
+assert(find('DIFF one') and find('a%.lua'))
+command('VimuxiaDiff ' .. tmp .. '/mainline')
+assert(find('DIFF mainline') and find('unpushed'))
+press('D')
+go(' deep%f[%s%z]')
+command('VimuxiaDiff')
+assert(find('DIFF one'))
+press('D')
+vim.fn.writefile({ vim.json.encode({ ['/sone'] = tmp .. '/empty' }) }, state)
+go('Local')
+press('<CR>')
+api.nvim_set_current_win(content)
+command('VimuxiaDiff')
+assert(find('DIFF empty') and find('saved'))
+press('D')
+go('Local')
+press('<CR>')
+command('VimuxiaDiff! ' .. tmp .. '/many/b')
+eq({ ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 7))
+eq({ tmp .. '/many/' }, vim.fn.getcompletion('VimuxiaDiff ' .. tmp .. '/man', 'cmdline'))
+vimuxia.toggle()
+
+local subscribe = core.subscribe
+core.subscribe = function(_, _, on_close)
+  vim.schedule(function() on_close('Core is down') end)
+  return function() end
+end
+message = nil
+vim.cmd('VimuxiaDiff')
+wait(function() return message end, 'Core error')
+assert(message:find('Core is down'))
+core.subscribe = subscribe
+vimuxia.toggle()
+
 vim.fn.delete(tmp, 'rf')
 print('ok')

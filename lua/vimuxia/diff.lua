@@ -9,29 +9,30 @@ local status_hl = { A = 'Added', ['?'] = 'Added', D = 'Removed' }
 local scan_errors = { [3] = 'Folder not found', [4] = 'Git is not installed', [5] = 'No Git repository here' }
 local M = {}
 
--- Output is NUL-separated: "count" n root, then "wide" and only the repository paths, or
--- per repository either "bad" path or "repo" path branch base-name base, its files as
+-- Output is NUL-separated: the root, then per repository "wide" path, "bad" path
+-- or "repo" path branch base-name base, its files as
 -- status/path pairs or "? path", and "end". A limit of 0 accepts any folder.
+-- A third argument also lists repositories inside repositories.
 local scan = [==[
-case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" ;; esac
+case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" "$3" ;; esac
 cd -- "$1" 2>/dev/null || exit 3
 command -v git >/dev/null || exit 4
 export GIT_OPTIONAL_LOCKS=0
-root=$(pwd -P)
 top=$(git rev-parse --show-toplevel 2>/dev/null)
-if [ -e .git ]; then repos=$root
-elif [ -n "$top" ] && [ -n "$(git ls-files -- . | head -n 1)" ]; then repos=$top
+[ -n "$top" ] && [ -n "$(git ls-files -- . | head -n 1)" ] && cd "$top"
+root=$(pwd -P)
+if [ -e .git ] && [ -z "$3" ]; then repos=$root
 else
   # Testing each folder for .git starts a process per folder, so filter nested repositories here.
   repos=$(find "$root" -mindepth 1 -maxdepth 4 \( -name node_modules -o -name '.?*' ! -name .git \) -prune \
     -o -name .git -print -prune 2>/dev/null | sed 's,/\.git$,,' |
-    awk '{ r[$0] } END { for (p in r) { q = p; while (sub("/[^/]*$", "", q)) if (q in r) nested = 1
+    awk -v all="$3" '{ r[$0] } END { for (p in r) { q = p; while (!all && sub("/[^/]*$", "", q)) if (q in r) nested = 1
       if (!nested) print p; nested = 0 } }')
   [ -n "$repos" ] || repos=$top
 fi
 [ -n "$repos" ] || exit 5
 n=$(printf '%s\n' "$repos" | wc -l)
-printf 'count\0%d\0%s\0' "$n" "$root"
+printf '%s\0' "$root"
 wide=
 if [ "$2" -gt 0 ]; then
   home=$(cd && pwd -P)
@@ -82,8 +83,7 @@ local function parse_scan(out)
     i = i + 1
     return fields[i]
   end
-  take()
-  local result = { count = tonumber(take()), root = take(), repos = {} }
+  local result = { root = take(), repos = {} }
   while true do
     local kind = take()
     if not kind or kind == '' then return result end
@@ -231,7 +231,7 @@ local function draw(tree)
   end
 
   local machine = tree.machine == '' and 'Local' or tree.machine
-  local loading = tree.loading and ' Loading…' or ''
+  local loading = tree.jobs.scan and ' Loading…' or ''
   local repos = scanned and scanned.repos or {}
   local single = #repos == 1 and repos[1].base and repos[1]
   local folder = single and single.path or scanned and scanned.root or tree.folder
@@ -242,14 +242,14 @@ local function draw(tree)
   elseif not scanned then
     add(' ' .. machine .. loading, nil, 'Comment')
   else
-    local scope = single and ', vs ' .. single.base_name or (', %d repos'):format(scanned.count)
+    local scope = single and ', vs ' .. single.base_name or (', %d repos'):format(#repos)
     add(' ' .. machine .. scope .. (tree.saved and ', saved' or '') .. loading, nil, 'Comment')
     add(tree.reason and ' ' .. tree.reason or '', nil, 'DiagnosticWarn')
     for _, repo in ipairs(repos) do
       local key = repo.path .. '/'
       local name = repo.path:sub(#scanned.root + 2)
+      if name == '' then name = vim.fs.basename(repo.path) end
       if repo.bad then
-        if name == '' then name = vim.fs.basename(repo.path) end
         add(' ' .. name .. ': broken repo', { key = key }, 'DiagnosticError')
       elseif next(repo.children) then
         if single then
@@ -275,7 +275,6 @@ end
 
 local function cancel(tree)
   for _, job in pairs(tree.jobs) do job:kill('sigterm') end
-  tree.jobs = {}
 end
 
 -- A newer request of the same kind, or leaving the tree, makes a reply stale.
@@ -361,7 +360,7 @@ local function choose_folder(view, tree)
       if view.tree ~= tree then return end
       save_folder(tree.key, nil)
       require('vimuxia.sidebar').focus(view, view.agents)
-      M.open(view, tree.row)
+      M.open(view, tree.row, { nested = tree.nested })
     end)
   end
   add('Type a path…', function()
@@ -383,16 +382,15 @@ local function choose_folder(view, tree)
 end
 
 load = function(view, tree, save)
-  tree.loading = true
-  draw(tree)
   local limit = tostring(tree.any and 0 or max_repos)
-  run(view, tree, 'scan', { 'sh', '-c', scan, 'sh', tree.folder, limit }, function(result, err)
+  local argv = { 'sh', '-c', scan, 'sh', tree.folder, limit, tree.nested and '1' or '' }
+  run(view, tree, 'scan', argv, function(result, err)
     if result and result.code ~= 0 then err = scan_errors[result.code] or vim.trim(result.stderr) end
-    tree.loading, tree.error, tree.reason = false, err, nil
+    tree.error, tree.reason = err, nil
     if not err then
       tree.scanned = parse_scan(result.stdout)
       if not tree.any then tree.reason = scope_problem(tree.scanned) end
-      if save and save_folder(tree.key, tree.scanned.root) then tree.saved = true end
+      if save and tree.key and save_folder(tree.key, tree.scanned.root) then tree.saved = true end
     end
     -- Only a folder that is too big makes the scan time out or exceed the output limit.
     local ask = tree.reason or result and (result.code == 3 or result.code == 5)
@@ -400,6 +398,7 @@ load = function(view, tree, save)
     draw(tree)
     if ask and api.nvim_get_current_win() == view.win then choose_folder(view, tree) end
   end)
+  draw(tree)
 end
 
 local function open_file(view, tree, file)
@@ -423,26 +422,33 @@ end
 
 local function folder_of(row, terminals)
   local term = row.term
-  if not term then
+  if not term and row.space then
     local prefix = row.machine == '' and '' or row.machine .. '/'
     spaces.each(row.space, function(id) term = term or terminals[prefix .. id] end)
   end
-  return term and spaces.cwd(term) or row.space.folder
+  if term then return spaces.cwd(term) end
+  return row.space and row.space.folder
 end
 
-function M.open(view, row)
+function M.open(view, row, opts)
+  opts = opts or {}
+  view.diff_pending = nil
   local sidebar = require('vimuxia.sidebar')
-  local key = row.machine .. '/' .. row.space.id
-  local saved = saved_folders()[key]
-  local folder = saved or folder_of(row, view.terminals or {})
+  local key = row.space and row.machine .. '/' .. row.space.id
+  local saved = key and not opts.folder and saved_folders()[key] or nil
+  local folder = opts.folder or saved or folder_of(row, view.terminals or {})
+  if row.machine == '' and opts.cwd then
+    folder = folder or opts.cwd
+    if not folder:match('^[~/]') then folder = vim.fs.normalize(vim.fs.joinpath(opts.cwd, folder)) end
+  end
   if type(folder) ~= 'string' or folder == '' then
-    vim.notify('Vimuxia: this workspace has no folder', vim.log.levels.INFO)
+    vim.notify('Vimuxia: no folder to compare here', vim.log.levels.INFO)
     return
   end
   local buf = api.nvim_create_buf(false, true)
   local tree = {
     buf = buf, win = view.win, machine = row.machine, key = key, row = row,
-    folder = folder, saved = saved ~= nil, any = saved ~= nil,
+    folder = folder, saved = saved ~= nil, any = saved ~= nil, nested = opts.nested,
     rows = {}, collapsed = {}, jobs = {}, width = api.nvim_win_get_width(view.win),
   }
   view.tree = tree

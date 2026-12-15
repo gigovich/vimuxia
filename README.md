@@ -17,12 +17,13 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim), add this plugin spec. In L
 ```lua
 return {
   "gigovich/vimuxia",
-  cmd = { "Vimuxia", "VimuxiaToggle", "VimuxiaAgents", "VimuxiaFind", "VimuxiaDetach" },
+  cmd = { "Vimuxia", "VimuxiaToggle", "VimuxiaAgents", "VimuxiaFind", "VimuxiaDetach", "VimuxiaDiff" },
   keys = {
     { "<leader>vv", "<cmd>VimuxiaToggle<cr>", desc = "Toggle Herdr sidebar" },
     { "<leader>vf", "<cmd>VimuxiaFind<cr>", desc = "Find a machine, workspace or tab" },
     { "<leader>va", "<cmd>VimuxiaAgents<cr>", desc = "Show Herdr agents" },
     { "<leader>vd", "<cmd>VimuxiaDetach<cr>", desc = "Detach from Herdr terminal" },
+    { "<leader>vc", "<cmd>VimuxiaDiff<cr>", desc = "Show changed files" },
   },
   opts = {},
 }
@@ -55,11 +56,13 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 ### Changed files
 
-`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It scans the folder where the selected terminal is now, on its own machine. Several repositories or worktrees are shown as groups. Git must be installed on that machine.
+`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It scans the folder where the selected terminal is now, on its own machine. Inside a repository, it shows the whole repository. Otherwise, it looks for repositories up to three folders deep. Several repositories or worktrees are shown as groups. Git must be installed on that machine.
 
 `Enter` opens a diff, or folds a folder. Local files are editable, remote files are read-only. `D` or `Backspace` returns to the workspaces, `r` scans again. `f` chooses the folder for this workspace, for example the folder that holds all worktrees of one task. Vimuxia remembers it on this computer. To undo this, press `f` and choose `Forget the saved folder`. Leaving the list or closing the sidebar also closes the diff.
 
-Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder.
+`:VimuxiaDiff` opens the same list for the active terminal, or for the selected line when the sidebar has focus. `:VimuxiaDiff {folder}` uses another folder on the same machine. `:VimuxiaDiff!` also lists repositories inside repositories, such as submodules.
+
+Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, takes too long to scan, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder.
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 
