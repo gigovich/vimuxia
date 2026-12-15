@@ -67,6 +67,31 @@ core.call = function(method, params, callback)
 end
 
 local state = tmp .. '/state/vimuxia/diff-folders.json'
+local function choose(keys, path)
+  local chosen, warned, notify = nil, nil, vim.notify
+  vim.notify = function(text) warned = text end
+  api.nvim_feedkeys(vim.keycode(keys), 't', false)
+  require('vimuxia.select').select({ 'Type a path…', 'work/ghostty', 'work/gigovich/one', 'my dir/x', 'same', 'same' }, {
+    prompt = 'Folder:', format_item = tostring, path = path,
+  }, function(item) chosen = item or 'none' end)
+  vim.notify = notify
+  return chosen, warned
+end
+eq('work/ghostty', (choose('ghost<Tab><CR>')))
+eq({ 'none', 'Vimuxia: no "ghost" in the list; press Tab to choose a match' }, { choose('ghost<CR>') })
+vim.o.wildmode = 'longest,list'
+eq('work/ghostty', (choose('work<Tab><CR>')))
+eq('none', (choose('gho<C-c>')))
+eq('longest,list', vim.o.wildmode)
+vim.cmd('set wildmode&')
+eq('my dir/x', (choose('my di<Tab><CR>')))
+eq('same', (choose('same #6<CR>')))
+eq('none', (choose('<CR>')))
+eq('none', (choose('gho<Esc>')))
+local typed
+eq(nil, (choose('~/else<CR>', function(text) typed = text end)))
+eq('~/else', typed)
+
 local asked
 vim.ui.select = function(items, opts, choice) asked = { items = items, prompt = opts.prompt, choice = choice, snacks = opts.snacks } end
 local function labels() return vim.tbl_map(function(item) return item.label end, asked.items) end

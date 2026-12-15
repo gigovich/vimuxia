@@ -7,6 +7,8 @@ Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver
 ### Added
 
 - `c` in the sidebar sets the folder of a workspace: new terminals start there, and its diff uses it.
+- Without a picker plugin, the folder list and `:VimuxiaFind` complete names with `Tab` instead of
+  showing a numbered list.
 
 ## [0.1.0] - 2026-12-15
 

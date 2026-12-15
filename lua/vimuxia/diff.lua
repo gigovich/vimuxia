@@ -462,8 +462,9 @@ local function pick(machine, found, items, opts)
     if vim.startswith(folder, found.root .. '/') then label = folder:sub(#found.root + 2) end
     add(label, function() opts.use(folder) end)
   end
-  vim.ui.select(items, {
+  require('vimuxia.select').select(items, {
     prompt = opts.prompt,
+    path = opts.use,
     format_item = function(item) return item.label end,
     -- Without the result index that Snacks adds, which would match numbers in folder names.
     snacks = { format = 'text', transform = function(item) item.text = item.item.label end },

@@ -111,7 +111,7 @@ local function pick(view)
       items[#items + 1] = { key = row.key, label = label, rank = rank }
     end
   end
-  vim.ui.select(items, {
+  require('vimuxia.select').select(items, {
     prompt = 'Vimuxia: machine / workspace / tab',
     format_item = function(item) return item.label end,
     -- Snacks prepends the result index, which would also match numeric tab names.
