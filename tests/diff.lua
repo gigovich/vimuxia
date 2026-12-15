@@ -322,9 +322,7 @@ local real_exec = core.exec
 core.exec = function(machine, argv, callback)
   return real_exec(machine, vim.list_extend({ 'env', 'HOME=' .. tmp .. '/home' }, argv), callback)
 end
-local home_labels = vim.list_extend({ 'Type a path…' }, vim.tbl_map(function(name)
-  return vim.fn.fnamemodify(tmp .. '/home' .. name, ':~')
-end, { '', '/b', '/b/w', '/b/w/t', '/b/w/t/x', '/b/w/t/x/uptime' }))
+local home_labels = { 'Type a path…', vim.fn.fnamemodify(tmp .. '/home', ':~'), 'b', 'b/w', 'b/w/t', 'b/w/t/x', 'b/w/t/x/uptime' }
 asked = nil
 tree('nosuch')
 wait(function() return asked and asked.prompt:find('not found') end, 'home folders')
@@ -334,10 +332,10 @@ asked = nil
 no_repo.choice(no_repo.items[2])
 wait(function() return asked end, 'home folders')
 eq(home_labels, labels())
-eq('/b', (function()
+eq('b', (function()
   local item = { item = asked.items[3] }
   asked.snacks.transform(item)
-  return item.text:sub(-2)
+  return item.text
 end)())
 asked = nil
 press('f')
@@ -378,8 +376,7 @@ asked = nil
 tree('task')
 eq(' Mixed tickets: ABC-1, ABC-2', lines()[5])
 assert(find('t1') and find('t2'))
-eq({ 'Show this diff once anyway', 'Type a path…', vim.fn.fnamemodify(tmp, ':~'), path('task'), path('task/t1'),
-  path('task/t2'), path('task/t3') }, labels())
+eq({ 'Show this diff once anyway', 'Type a path…', vim.fn.fnamemodify(tmp, ':~'), path('task'), 't1', 't2', 't3' }, labels())
 answer('Show this diff once anyway')
 eq(nil, asked)
 assert(find('t1') and not find('Mixed'))
@@ -394,7 +391,7 @@ tree('task')
 eq(nil, asked)
 eq(' Local, 3 repos, saved', lines()[4])
 press('f')
-answer(path('task/t1'))
+answer('t1')
 assert(find('DIFF t1') and find('saved'))
 local slow_exec, notify, warned = core.exec, vim.notify, nil
 core.exec = function(_, _, callback) return slow_exec('', { 'true' }, function() callback(nil, 'Command timed out') end) end
@@ -408,14 +405,14 @@ eq('Search the home folder…', labels()[3])
 core.exec, vim.notify, asked = slow_exec, notify, nil
 press('f')
 wait(function() return asked end, 'workspace folders')
-assert(vim.tbl_contains(labels(), path('task/t3')))
+assert(vim.tbl_contains(labels(), 't3'))
 answer(path('task'))
 press('f')
 vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
 answer('Type a path…')
 assert(find('Folder not found'))
 wait(function() return asked end, 'question')
-assert(vim.tbl_contains(labels(), path('task/t1')))
+assert(vim.tbl_contains(labels(), 't1'))
 press('r')
 asked = nil
 press('f')

@@ -488,7 +488,9 @@ choose_folder = function(view, tree, found)
   end)
   if not found.root then add('Search the home folder…', function() search(view, tree, '~') end) end
   for _, folder in ipairs(found.root and candidates(found) or {}) do
-    add(tree.machine == '' and vim.fn.fnamemodify(folder, ':~') or folder, function() use(folder, true) end)
+    local label = tree.machine == '' and vim.fn.fnamemodify(folder, ':~') or folder
+    if vim.startswith(folder, found.root .. '/') then label = folder:sub(#found.root + 2) end
+    add(label, function() use(folder, true) end)
   end
   local problem = tree.error or tree.reason
   vim.ui.select(items, {
