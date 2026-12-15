@@ -231,12 +231,8 @@ function M.open(term, sidebar, direction)
     vim.keymap.set('t', '<C-v>', function() paste_image(address, buf, job) end,
       { buffer = buf, desc = 'Paste clipboard image into Herdr terminal' })
   end
-  -- Reserve literal Esc for the application before Nvim aliases Ctrl-[ to it.
-  vim.keymap.set('t', '<Esc>', '<Esc>', { buffer = buf, desc = 'Send Escape to terminal' })
-  -- The TUI can decode two Esc bytes arriving together as Alt-Esc.
-  for _, key in ipairs({ '<Esc><Esc>', '<M-Esc>', '<C-[>' }) do
-    vim.keymap.set('t', key, [[<C-\><C-n>]], { buffer = buf, desc = 'Leave Vimuxia terminal mode' })
-  end
+  -- nowait keeps global <Esc><Esc> mappings from leaving Terminal mode.
+  vim.keymap.set('t', '<Esc>', '<Esc>', { buffer = buf, nowait = true, desc = 'Send Escape to terminal' })
   api.nvim_create_autocmd('BufHidden', {
     buffer = buf,
     callback = function()

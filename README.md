@@ -35,7 +35,7 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 1. Run `hc ls` in a shell to check that Core is available. To add an SSH host, run `hc machine add my-server` using a host you can already reach over SSH.
 2. Run `:Vimuxia` to open or focus the sidebar. If you have no terminals yet, select **Local**, press `n`, and name your first workspace.
 3. Press `Enter` on a tab to use the current content window, or `v` for a vertical split. A tab shows the running program unless you gave it a name.
-4. Press `Esc` twice to leave Terminal mode, then run `:VimuxiaDetach` to return to your editor without stopping the program.
+4. Press `Ctrl-\` followed by `Ctrl-N` to leave Terminal mode, then run `:VimuxiaDetach` to return to your editor without stopping the program.
 
 `:VimuxiaFind` uses `vim.ui.select`. Install a fuzzy picker that implements it, such as [Snacks](https://github.com/folke/snacks.nvim), for filtering as you type. Selecting a tab opens it directly; selecting a machine or workspace focuses it in the sidebar.
 
@@ -54,7 +54,7 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 
-Inside a terminal, `Ctrl-6` switches to the previous Vimuxia terminal. `Esc Esc` or `Ctrl-\` followed by `Ctrl-N` returns to Normal mode. `Ctrl-[` also works when your terminal distinguishes it from `Esc`. Use `i` to resume typing. If an application captures the mouse wheel, hold `Shift` while scrolling to browse Neovim's scrollback.
+Inside a terminal, `Ctrl-6` switches to the previous Vimuxia terminal. `Ctrl-\` followed by `Ctrl-N` returns to Normal mode. `Esc` always goes to the running program. Use `i` to resume typing. If an application captures the mouse wheel, hold `Shift` while scrolling to browse Neovim's scrollback.
 
 ## Options
 
