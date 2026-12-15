@@ -59,7 +59,7 @@ local function close(buf)
   if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
 end
 
-local function content_window(sidebar)
+function M.content_window(sidebar)
   local function usable(win)
     return win ~= 0 and win ~= sidebar and api.nvim_win_get_config(win).relative == ''
       and not vim.wo[win].winfixbuf
@@ -73,7 +73,7 @@ local function content_window(sidebar)
 end
 
 local function display(sidebar, direction, title, buf)
-  local win = content_window(sidebar)
+  local win = M.content_window(sidebar)
   if not buf then
     buf = api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = 'wipe'

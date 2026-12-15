@@ -24,6 +24,12 @@ local function visit(node, fn)
   for _, float in ipairs(node.floating or {}) do visit(float, fn) end
 end
 
+function M.cwd(term)
+  local foreground = term.foreground
+  local live = type(foreground) == 'table' and foreground.cwd
+  return type(live) == 'string' and live ~= '' and live or term.cwd
+end
+
 function M.each(space, fn)
   for i, tab in ipairs(space.tabs or {}) do
     local name = tab.name and tab.name ~= '' and tab.name or tostring(i)
@@ -109,7 +115,7 @@ end
 
 function M.create(row, name, callback)
   local machine = row.machine
-  local cwd = row.term and (type(row.term.foreground) == 'table' and row.term.foreground.cwd or row.term.cwd)
+  local cwd = row.term and M.cwd(row.term)
   if not cwd and row.space and row.space.folder ~= '' then cwd = row.space.folder end
   if not cwd and machine == '' then cwd = vim.fn.getcwd() end
   local run = { on = params(machine).on, cwd = cwd, keep = true, no_parent = true, labels = { ['herdr.seen'] = '0' } }

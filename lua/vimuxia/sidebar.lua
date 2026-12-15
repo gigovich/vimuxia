@@ -1,5 +1,6 @@
 local api = vim.api
 local core = require('vimuxia.herdr')
+local diff = require('vimuxia.diff')
 local spaces = require('vimuxia.spaces')
 local terminal = require('vimuxia.terminal')
 local ns = api.nvim_create_namespace('vimuxia')
@@ -35,7 +36,7 @@ local function inferred_name(space, term, tab_name)
       return where:sub(1, -#suffix - 1)
     end
   end
-  local cwd = type(term.foreground) == 'table' and text(term.foreground.cwd) or text(term.cwd)
+  local cwd = text(spaces.cwd(term))
   if cwd then return vim.fs.basename(cwd) end
 end
 
@@ -409,7 +410,7 @@ end
 function M.close(view)
   local tab = api.nvim_win_get_tabpage(view.win)
   if vim.fn.winlayout(api.nvim_tabpage_get_number(tab))[1] == 'leaf' then
-    api.nvim_buf_delete(view.buf, { force = true })
+    api.nvim_buf_delete(api.nvim_win_get_buf(view.win), { force = true })
   else
     api.nvim_win_close(view.win, true)
   end
@@ -456,12 +457,8 @@ local function show_help(bindings)
   api.nvim_create_autocmd('WinLeave', { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
 end
 
-function M.open(agents, loaded)
-  local view = loaded or { hosts = {}, rows = {} }
-  view.agents, view.buf = agents, api.nvim_create_buf(false, true)
-  local buf = view.buf
-  vim.bo[buf].bufhidden = 'wipe'
-  view.win = api.nvim_open_win(buf, true, { split = 'left', win = -1, width = 26 })
+-- Shared by the workspace list and the diff tree. The buffer must be in the window.
+function M.prepare(view, buf, on_click)
   vim.bo[buf].filetype = 'vimuxia'
   local wo = vim.wo[view.win][0]
   wo.number, wo.relativenumber, wo.wrap, wo.winfixwidth = false, false, false, true
@@ -469,11 +466,33 @@ function M.open(agents, loaded)
   wo.statusline = '   Vimuxia'
 
   local bindings = {}
-  local function map(key, desc, fn)
+  vim.keymap.set('n', '?', function() show_help(bindings) end, { buffer = buf, desc = 'Vimuxia sidebar help' })
+  -- The press focuses the sidebar even from Terminal mode. Handle release
+  -- here so clicks in other buffers need no global mouse mapping.
+  local function click()
+    local mouse = vim.fn.getmousepos()
+    -- getmousepos().line clamps clicks below EOF to the last tab.
+    if mouse.winid == view.win and mouse.screenrow == vim.fn.screenrow() then on_click() end
+  end
+  local mouse_opts = { buffer = buf, desc = 'Open or toggle the clicked line' }
+  vim.keymap.set('n', '<LeftRelease>', click, mouse_opts)
+  -- Rapid toggles should not select a word or line in Visual mode.
+  for count = 2, 4 do
+    vim.keymap.set('n', '<' .. count .. '-LeftMouse>', '<LeftMouse>', mouse_opts)
+    vim.keymap.set('n', '<' .. count .. '-LeftRelease>', click, mouse_opts)
+  end
+  return function(key, desc, fn)
     bindings[#bindings + 1] = { key = key == '<CR>' and 'Enter' or key, desc = desc }
     vim.keymap.set('n', key, fn, { buffer = buf, desc = desc })
   end
-  vim.keymap.set('n', '?', function() show_help(bindings) end, { buffer = buf, desc = 'Vimuxia sidebar help' })
+end
+
+function M.open(agents, loaded)
+  local view = loaded or { hosts = {}, rows = {} }
+  view.agents, view.buf = agents, api.nvim_create_buf(false, true)
+  local buf = view.buf
+  vim.bo[buf].bufhidden = 'wipe'
+  view.win = api.nvim_open_win(buf, true, { split = 'left', win = -1, width = 26 })
   local function selected()
     return view.rows[api.nvim_win_get_cursor(0)[1]]
   end
@@ -487,22 +506,9 @@ function M.open(agents, loaded)
       render(view)
     end
   end
+  local map = M.prepare(view, buf, function() open_selected() end)
   map('/', 'Find machine, workspace or tab', function() M.find(view) end)
   map('<CR>', 'Open tab or fold machine/workspace (also click)', function() open_selected() end)
-  -- The press focuses the sidebar even from Terminal mode. Handle release
-  -- here so clicks in other buffers need no global mouse mapping.
-  local function click()
-    local mouse = vim.fn.getmousepos()
-    -- getmousepos().line clamps clicks below EOF to the last tab.
-    if mouse.winid == view.win and mouse.screenrow == vim.fn.screenrow() then open_selected() end
-  end
-  local mouse_opts = { buffer = buf, desc = 'Open tab or toggle machine/workspace' }
-  vim.keymap.set('n', '<LeftRelease>', click, mouse_opts)
-  -- Rapid toggles should not select a word or line in Visual mode.
-  for count = 2, 4 do
-    vim.keymap.set('n', '<' .. count .. '-LeftMouse>', '<LeftMouse>', mouse_opts)
-    vim.keymap.set('n', '<' .. count .. '-LeftRelease>', click, mouse_opts)
-  end
   map('v', 'Open terminal to the right', function() open_selected('right') end)
   map('h', 'Read terminal history', function()
     local row = selected()
@@ -524,6 +530,7 @@ function M.open(agents, loaded)
   end
   layout_action('R', 'Rename tab or workspace', rename)
   layout_action('x', 'Close tab or workspace', close_item)
+  layout_action('D', 'Show changed files', function(row) diff.open(view, row) end)
   map('a', 'Toggle agents only', function() M.focus(view, not view.agents) end)
   map('r', 'Reconnect to herdr-core', function() connect(view) end)
   map('q', 'Close sidebar', function() M.close(view) end)
@@ -537,7 +544,7 @@ function M.open(agents, loaded)
     pattern = 'VimuxiaActiveChanged',
     callback = function()
       local line = highlight_active(view)
-      if line then api.nvim_win_set_cursor(view.win, { line, 0 }) end
+      if line and valid(view) then api.nvim_win_set_cursor(view.win, { line, 0 }) end
     end,
   })
   api.nvim_create_autocmd('BufWipeout', {
@@ -553,6 +560,7 @@ function M.open(agents, loaded)
 end
 
 function M.focus(view, agents)
+  if view.tree then diff.close(view) end
   api.nvim_set_current_win(view.win)
   view.agents = agents
   render(view)

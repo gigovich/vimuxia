@@ -49,8 +49,15 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 | `n` | Create a workspace on a machine, or a tab in a workspace |
 | `R` | Rename the selected workspace or tab |
 | `x` | Close the selected workspace or tab after confirmation |
+| `D` | Show the changed files of the workspace or tab in the sidebar |
 | `a` / `r` | Toggle the agents filter / reconnect to Core |
 | `?` / `q` | Show help / close the sidebar |
+
+### Changed files
+
+`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It scans the folder where the selected terminal is now, on its own machine. A folder with up to 10 repositories or worktrees shows them as groups. Git must be installed on that machine.
+
+`Enter` opens a diff, or folds a folder. Local files are editable, remote files are read-only. `D` or `Backspace` returns to the workspaces, `r` scans again. Leaving the list or closing the sidebar also closes the diff.
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 

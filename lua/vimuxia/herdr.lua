@@ -21,6 +21,25 @@ function M.call(method, params, callback)
   if not ok then callback(nil, tostring(job)) end
 end
 
+-- machine.exec over a plain connect pipe stops when stdin closes, so use the CLI.
+function M.exec(machine, argv, callback)
+  local cmd = { M.bin, 'exec', '--json' }
+  if machine ~= '' then vim.list_extend(cmd, { '--on', machine }) end
+  cmd[#cmd + 1] = '--'
+  vim.list_extend(cmd, argv)
+  local ok, job = pcall(vim.system, cmd, { text = true }, vim.schedule_wrap(function(out)
+    local decoded, result = pcall(vim.json.decode, out.code == 0 and out.stdout or out.stderr)
+    if not decoded then return callback(nil, 'hc exec exited ' .. out.code) end
+    if result.error then return callback(nil, result.error.message) end
+    if result.timed_out then return callback(nil, 'Command timed out') end
+    if result.truncated then return callback(nil, 'Command output is too large') end
+    result.stdout, result.stderr = vim.base64.decode(result.stdout), vim.base64.decode(result.stderr)
+    callback(result)
+  end))
+  if ok then return job end
+  vim.schedule(function() callback(nil, tostring(job)) end)
+end
+
 local function update(terminals, event)
   local key, kind, data = event.terminal, event.type, event.data
   local term = terminals[key]

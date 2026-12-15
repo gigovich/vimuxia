@@ -5,7 +5,8 @@ local core = require('vimuxia.herdr')
 local view
 
 local function visible()
-  return view and vim.api.nvim_win_is_valid(view.win) and vim.api.nvim_win_get_buf(view.win) == view.buf
+  return view and vim.api.nvim_win_is_valid(view.win)
+    and vim.api.nvim_win_get_buf(view.win) == (view.tree or view).buf
 end
 
 function M.setup(opts)

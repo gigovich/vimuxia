@@ -1,0 +1,384 @@
+local api = vim.api
+local core = require('vimuxia.herdr')
+local spaces = require('vimuxia.spaces')
+local terminal = require('vimuxia.terminal')
+local ns = api.nvim_create_namespace('vimuxia.diff')
+local max_repos = 10
+local width = 40
+local status_hl = { A = 'Added', ['?'] = 'Added', D = 'Removed' }
+local scan_errors = { [3] = 'Folder not found', [4] = 'Git is not installed', [5] = 'No Git repository here' }
+local M = {}
+
+-- Output is NUL-separated: "count" n root, then per repository either "bad" path
+-- or "repo" path branch base-name base, its files as status/path pairs or "? path", and "end".
+local scan = [==[
+cd -- "$1" 2>/dev/null || exit 3
+command -v git >/dev/null || exit 4
+export GIT_OPTIONAL_LOCKS=0
+root=$(pwd -P)
+top=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -e .git ]; then repos=$root
+elif [ -n "$top" ] && [ -n "$(git ls-files -- . | head -n 1)" ]; then repos=$top
+else
+  # Testing each folder for .git starts a process per folder, so filter nested repositories here.
+  repos=$(find "$root" -mindepth 1 -maxdepth 4 \( -name node_modules -o -name '.?*' ! -name .git \) -prune \
+    -o -name .git -print -prune 2>/dev/null | sed 's,/\.git$,,' |
+    awk '{ r[$0] } END { for (p in r) { q = p; while (sub("/[^/]*$", "", q)) if (q in r) nested = 1
+      if (!nested) print p; nested = 0 } }')
+  [ -n "$repos" ] || repos=$top
+fi
+[ -n "$repos" ] || exit 5
+n=$(printf '%s\n' "$repos" | wc -l)
+printf 'count\0%d\0%s\0' "$n" "$root"
+[ "$n" -le "$2" ] || exit 0
+printf '%s\n' "$repos" | sort | while IFS= read -r r; do
+  cd "$r" 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || { printf 'bad\0%s\0' "$r"; continue; }
+  name= base=
+  for b in origin/HEAD origin/main origin/master origin/develop main master; do
+    git rev-parse -q --verify "$b^{commit}" >/dev/null && { name=$b; break; }
+  done
+  [ "$name" = origin/HEAD ] && name=$(git rev-parse --abbrev-ref origin/HEAD)
+  [ -n "$name" ] && base=$(git merge-base HEAD "$name" 2>/dev/null)
+  [ -n "$base" ] || { name=HEAD; base=$(git rev-parse -q --verify HEAD); }
+  [ -n "$base" ] || { name='empty tree'; base=$(git hash-object -t tree /dev/null); }
+  printf 'repo\0%s\0%s\0%s\0%s\0' "$r" "$(git branch --show-current)" "$name" "$base"
+  git diff --name-status --no-renames -z "$base" -- &&
+    git ls-files --others --exclude-standard -t -z || exit 6
+  printf 'end\0'
+done
+]==]
+
+-- Output is the base size, the base text, the current kind, then the current text.
+local pair = [==[
+cd -- "$1" || exit 3
+base() { git cat-file blob "$2:$3" 2>/dev/null; }
+printf '%d\n' "$(base "$@" | wc -c)"
+base "$@"
+if [ -L "$3" ]; then echo link; readlink -n "$3"
+elif [ -f "$3" ]; then echo file; cat -- "$3"
+elif [ -d "$3" ]; then echo dir
+else echo none; fi
+]==]
+
+local function insert(node, path, file)
+  for part in vim.gsplit(path, '/', { plain = true, trimempty = true }) do
+    node.children[part] = node.children[part] or { children = {} }
+    node = node.children[part]
+  end
+  node.file = file
+end
+
+local function parse_scan(out)
+  local fields, i = vim.split(out, '\0', { plain = true }), 0
+  local function take()
+    i = i + 1
+    return fields[i]
+  end
+  take()
+  local result = { count = tonumber(take()), root = take(), repos = {} }
+  while true do
+    local kind = take()
+    if kind ~= 'repo' and kind ~= 'bad' then return result end
+    local repo = { path = take(), children = {}, bad = kind == 'bad' }
+    result.repos[#result.repos + 1] = repo
+    if not repo.bad then
+      repo.branch, repo.base_name, repo.base = take(), take(), take()
+      for status in take do
+        if status == 'end' then break end
+        local path
+        if vim.startswith(status, '? ') then
+          status, path = '?', status:sub(3)
+        else
+          path = take()
+        end
+        insert(repo, path, { repo = repo, path = path, status = status })
+      end
+    end
+  end
+end
+
+local function parse_pair(out)
+  local size, rest = out:match('^(%d+)\n(.*)$')
+  local kind, current = rest:sub(size + 1):match('^(%l+)\n(.*)$')
+  return rest:sub(1, size), kind, current
+end
+
+local function scratch(text, path)
+  local buf = api.nvim_create_buf(false, true)
+  text = text:gsub('^\239\187\191', ''):gsub('\n$', '')
+  local lines = vim.split(text, '\n', { plain = true })
+  for i, line in ipairs(lines) do lines[i] = line:gsub('\r$', '') end
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].bufhidden, vim.bo[buf].modifiable = 'wipe', false
+  vim.bo[buf].filetype = vim.filetype.match({ buf = buf, filename = path }) or ''
+  return buf
+end
+
+local function close_diff(tree)
+  local diff = tree.diff
+  tree.diff = nil
+  if not diff then return end
+  local win, previous = diff.win, diff.previous
+  -- Closing fails when the user has left only this window open.
+  pcall(api.nvim_win_close, diff.base_win, true)
+  if api.nvim_win_is_valid(win) then
+    api.nvim_win_call(win, vim.cmd.diffoff)
+    -- Leave the window alone if the user has opened something else in it.
+    if api.nvim_win_get_buf(win) == diff.buf then
+      for name, value in pairs(diff.options) do vim.wo[win][0][name] = value end
+      if diff.created then
+        pcall(api.nvim_win_close, win, true)
+      else
+        -- :hide keeps unsaved edits without 'hidden'.
+        local restore = api.nvim_buf_is_valid(previous) and 'hide buffer ' .. previous or 'hide enew'
+        api.nvim_win_call(win, function() vim.cmd(restore) end)
+      end
+    end
+  end
+  if not api.nvim_buf_is_valid(previous) then return end
+  vim.bo[previous].bufhidden = diff.bufhidden
+  if diff.bufhidden == 'wipe' and not vim.fn.win_findbuf(previous)[1] then
+    api.nvim_buf_delete(previous, { force = true })
+  end
+end
+
+local function open_diff(view, tree, file, base, kind, current)
+  close_diff(tree)
+  local is_local = tree.machine == '' and kind == 'file'
+  local buf = is_local and vim.fn.bufadd(file.repo.path .. '/' .. file.path) or scratch(current, file.path)
+  local content = terminal.content_window(view.win)
+  local win = content or api.nvim_open_win(scratch('', ''), false, { split = 'right', win = view.win })
+  local previous = api.nvim_win_get_buf(win)
+  local diff = { win = win, buf = buf, created = not content, previous = previous, options = {} }
+  tree.diff = diff
+  -- A history buffer would be wiped here and could not come back.
+  diff.bufhidden = vim.bo[previous].bufhidden
+  vim.bo[previous].bufhidden = 'hide'
+  -- Load the file in its window, so that filetype plugins can set window options.
+  local ok, err = pcall(api.nvim_win_set_buf, win, buf)
+  if not ok then
+    close_diff(tree)
+    return vim.notify('Vimuxia: ' .. err, vim.log.levels.ERROR)
+  end
+  if is_local then
+    vim.bo[buf].buflisted = true
+    -- An agent may have changed a file that is already loaded.
+    vim.cmd.checktime(buf)
+    local encoding = vim.bo[buf].fileencoding
+    if encoding ~= '' and encoding ~= 'utf-8' then base = vim.iconv(base, encoding, 'utf-8') or base end
+  end
+  diff.options = { foldenable = vim.wo[win].foldenable, winbar = vim.wo[win].winbar }
+  diff.base_win = api.nvim_open_win(scratch(base, file.path), false, { split = 'left', win = win })
+  local path = file.path:gsub('%c', ' '):gsub('%%', '%%%%')
+  vim.wo[diff.base_win][0].winbar = ' ' .. file.repo.base_name:gsub('%%', '%%%%') .. ': ' .. path
+  vim.wo[win][0].winbar = ' ' .. path
+  for _, side in ipairs({ diff.base_win, win }) do api.nvim_win_call(side, vim.cmd.diffthis) end
+  api.nvim_set_current_win(win)
+end
+
+local function draw(tree)
+  if not api.nvim_win_is_valid(tree.win) then return end
+  local scanned = tree.scanned
+  local lines, rows, marks = {}, {}, {}
+  local current = tree.rows[api.nvim_win_get_cursor(tree.win)[1]]
+  local selected, first
+  local function add(line, row, hl, start, length)
+    lines[#lines + 1] = line:gsub('%c', ' ')
+    if hl then marks[#marks + 1] = { #lines - 1, start or 0, (start or 0) + (length or #line), hl } end
+    if not row then return end
+    rows[#lines] = row
+    if row.file then first = first or #lines end
+    if current and current.key == row.key then selected = #lines end
+  end
+  local function fold(label, key, depth)
+    local indent = (' '):rep(depth * 2 + 1)
+    add(indent .. (tree.collapsed[key] and '▸ ' or '▾ ') .. label, { key = key }, 'Directory')
+    return not tree.collapsed[key]
+  end
+  local function walk(node, path, depth)
+    local folders, files = {}, {}
+    for name, child in pairs(node.children) do
+      if next(child.children) then folders[#folders + 1] = name end
+      if child.file then files[#files + 1] = name end
+    end
+    table.sort(folders)
+    table.sort(files)
+    for _, name in ipairs(folders) do
+      local child, label = node.children[name], name
+      while true do
+        local only = next(child.children)
+        if next(child.children, only) or child.children[only].file then break end
+        child, label = child.children[only], label .. '/' .. only
+      end
+      local key = path .. label .. '/'
+      if fold(label, key, depth) then walk(child, key, depth + 1) end
+    end
+    for _, name in ipairs(files) do
+      local file = node.children[name].file
+      local indent = depth * 2 + 1
+      add((' '):rep(indent) .. file.status .. ' ' .. name, { key = path .. name, file = file },
+        status_hl[file.status] or 'Changed', indent, 1)
+    end
+  end
+
+  local machine = tree.machine == '' and 'Local' or tree.machine
+  local loading = tree.loading and ' Loading…' or ''
+  local repos = scanned and scanned.repos or {}
+  local single = #repos == 1 and not repos[1].bad and repos[1]
+  local folder = single and single.path or scanned and scanned.root or tree.folder
+  add(' DIFF ' .. vim.fs.basename(folder), nil, 'Title')
+  if tree.error then
+    add(' ' .. machine .. loading, nil, 'Comment')
+    add(' ' .. tree.error, nil, 'DiagnosticError')
+  elseif not scanned then
+    add(' ' .. machine .. loading, nil, 'Comment')
+  elseif scanned.count > max_repos then
+    add((' %s, %d repos'):format(machine, scanned.count) .. loading, nil, 'Comment')
+    add(' Too many repos for one diff.', nil, 'DiagnosticWarn')
+    add(' Select a tab inside a project.', nil, 'DiagnosticWarn')
+  else
+    local scope = single and ', vs ' .. single.base_name or (', %d repos'):format(#repos)
+    add(' ' .. machine .. scope .. loading, nil, 'Comment')
+    add('')
+    for _, repo in ipairs(repos) do
+      local key = repo.path .. '/'
+      local name = repo.path:sub(#scanned.root + 2)
+      if repo.bad then
+        if name == '' then name = vim.fs.basename(repo.path) end
+        add(' ' .. name .. ': broken repo', { key = key }, 'DiagnosticError')
+      elseif next(repo.children) then
+        if single then
+          walk(repo, key, 0)
+        elseif fold(name .. '  vs ' .. repo.base_name, key, 0) then
+          walk(repo, key, 1)
+        end
+      end
+    end
+    if not next(rows) then add(' No changes', nil, 'Comment') end
+  end
+  tree.rows = rows
+  vim.bo[tree.buf].modifiable = true
+  api.nvim_buf_set_lines(tree.buf, 0, -1, false, lines)
+  vim.bo[tree.buf].modifiable = false
+  api.nvim_buf_clear_namespace(tree.buf, ns, 0, -1)
+  for _, mark in ipairs(marks) do
+    api.nvim_buf_set_extmark(tree.buf, ns, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
+  end
+  api.nvim_win_set_cursor(tree.win, { selected or first or 1, 0 })
+end
+
+local function cancel(tree)
+  for _, job in pairs(tree.jobs) do job:kill('sigterm') end
+  tree.jobs = {}
+end
+
+-- A newer request of the same kind, or leaving the tree, makes a reply stale.
+local function run(view, tree, kind, argv, callback)
+  if tree.jobs[kind] then tree.jobs[kind]:kill('sigterm') end
+  local job
+  job = core.exec(tree.machine, argv, function(result, err)
+    if view.tree ~= tree or tree.jobs[kind] ~= job then return end
+    tree.jobs[kind] = nil
+    callback(result, err)
+  end)
+  tree.jobs[kind] = job
+end
+
+local function load(view, tree)
+  tree.loading = true
+  draw(tree)
+  run(view, tree, 'scan', { 'sh', '-c', scan, 'sh', tree.folder, tostring(max_repos) }, function(result, err)
+    if result and result.code ~= 0 then err = scan_errors[result.code] or vim.trim(result.stderr) end
+    tree.loading, tree.error = false, err
+    if not err then tree.scanned = parse_scan(result.stdout) end
+    draw(tree)
+  end)
+end
+
+local function open_file(view, tree, file)
+  local argv = { 'sh', '-c', pair, 'sh', file.repo.path, file.repo.base, file.path }
+  run(view, tree, 'pair', argv, function(result, err)
+    if api.nvim_get_current_win() ~= view.win then return end
+    if result and result.code ~= 0 then err = vim.trim(result.stderr) end
+    if err then return vim.notify('Vimuxia: ' .. err, vim.log.levels.ERROR) end
+    local base, kind, current = parse_pair(result.stdout)
+    -- The path of a deleted file can now lead through a symlink to another file.
+    if file.status == 'D' then kind, current = 'none', '' end
+    if kind == 'dir' then
+      vim.notify('Vimuxia: no text diff for a submodule or folder', vim.log.levels.INFO)
+    elseif (base .. current):find('\0', 1, true) then
+      vim.notify('Vimuxia: no text diff for a binary file', vim.log.levels.INFO)
+    else
+      open_diff(view, tree, file, base, kind, current)
+    end
+  end)
+end
+
+local function folder_of(row, terminals)
+  local term = row.term
+  if not term then
+    local prefix = row.machine == '' and '' or row.machine .. '/'
+    spaces.each(row.space, function(id) term = term or terminals[prefix .. id] end)
+  end
+  return term and spaces.cwd(term) or row.space.folder
+end
+
+function M.open(view, row)
+  local sidebar = require('vimuxia.sidebar')
+  local folder = folder_of(row, view.terminals or {})
+  if type(folder) ~= 'string' or folder == '' then
+    vim.notify('Vimuxia: this workspace has no folder', vim.log.levels.INFO)
+    return
+  end
+  local buf = api.nvim_create_buf(false, true)
+  local tree = {
+    buf = buf, win = view.win, machine = row.machine, folder = folder,
+    rows = {}, collapsed = {}, jobs = {}, width = api.nvim_win_get_width(view.win),
+  }
+  view.tree = tree
+  vim.bo[buf].bufhidden = 'wipe'
+  -- The hidden workspace list owns the Core subscription.
+  vim.bo[view.buf].bufhidden = 'hide'
+  api.nvim_win_set_buf(view.win, buf)
+  api.nvim_win_set_width(view.win, width)
+
+  local function enter()
+    local item = tree.rows[api.nvim_win_get_cursor(0)[1]]
+    if not item then return end
+    if item.file then return open_file(view, tree, item.file) end
+    tree.collapsed[item.key] = not tree.collapsed[item.key] or nil
+    draw(tree)
+  end
+  local function back() sidebar.focus(view, view.agents) end
+  local map = sidebar.prepare(view, buf, enter)
+  map('<CR>', 'Open diff or fold folder (also click)', enter)
+  map('D', 'Back to workspaces', back)
+  map('<BS>', 'Back to workspaces', back)
+  map('r', 'Scan again', function() load(view, tree) end)
+  map('q', 'Close sidebar', function() sidebar.close(view) end)
+  api.nvim_create_autocmd('BufWipeout', {
+    buffer = buf, once = true,
+    callback = function()
+      if view.tree ~= tree then return end
+      view.tree = nil
+      cancel(tree)
+      vim.schedule(function()
+        if api.nvim_buf_is_valid(view.buf) then api.nvim_buf_delete(view.buf, { force = true }) end
+        close_diff(tree)
+      end)
+    end,
+  })
+  load(view, tree)
+end
+
+function M.close(view)
+  local tree = view.tree
+  view.tree = nil
+  cancel(tree)
+  close_diff(tree)
+  api.nvim_win_set_buf(view.win, view.buf)
+  vim.bo[view.buf].bufhidden = 'wipe'
+  api.nvim_win_set_width(view.win, tree.width)
+end
+
+return M
