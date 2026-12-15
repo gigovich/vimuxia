@@ -1,0 +1,26 @@
+# Changelog
+
+Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-15
+
+First tagged release.
+
+### Added
+
+- Sidebar with the machines, workspaces, tabs and running agents of Herdr Core.
+- Local and remote terminals that keep running after you detach or quit Neovim.
+- Clipboard image upload on macOS, and experimental image display in Ghostty and Kitty.
+- Changed files of a workspace in the sidebar, with `D` or `:VimuxiaDiff`. It works on local and
+  remote machines, and with several repositories or worktrees in one folder.
+- Diff preview while moving through the files. `Enter` goes to the diff and `Backspace` returns.
+- Side-by-side and inline diff views, switched with `s`. Unchanged text is folded.
+- A question with a searchable folder list when the folder has no repository, has too many, or
+  mixes tickets. Vimuxia remembers the chosen folder for each workspace.
+
+### Changed
+
+- Only `Ctrl-\` followed by `Ctrl-N` leaves Terminal mode. `Esc` always goes to the program, and
+  pressing it twice no longer leaves Terminal mode.
+
+[0.1.0]: https://github.com/gigovich/vimuxia/releases/tag/v0.1.0
