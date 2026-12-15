@@ -111,6 +111,28 @@ eq({ ' ← Workspaces', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '  
 eq(40, api.nvim_win_get_width(side))
 eq(6, api.nvim_win_get_cursor(side)[1])
 
+wait(function() return #diff_windows() == 2 end, 'first preview')
+eq(side, api.nvim_get_current_win())
+eq({ 'one', 'two' }, lines(content))
+eq('nofile', vim.bo[api.nvim_win_get_buf(content)].buftype)
+eq(0, vim.fn.bufexists(tmp .. '/one/src/deep/a.lua'))
+local function move(pattern)
+  go(pattern)
+  api.nvim_exec_autocmds('CursorMoved', { buffer = api.nvim_win_get_buf(side) })
+end
+move('staged')
+wait(function() return lines(content)[1] == 's' end, 'second preview')
+eq(side, api.nvim_get_current_win())
+eq(3, #api.nvim_tabpage_list_wins(0))
+move('bin')
+wait(function() return #diff_windows() == 0 end, 'no preview for a binary file')
+eq(home, api.nvim_win_get_buf(content))
+move('staged')
+wait(function() return lines(content)[1] == 's' end, 'preview before rescan')
+vim.fn.writefile({ 'changed' }, tmp .. '/one/staged')
+press('r')
+wait(function() return lines(content)[1] == 'changed' end, 'preview after rescan')
+
 go('src/deep')
 press('<CR>')
 assert(not find('a%.lua') and find('▸ src/deep'))
@@ -295,6 +317,50 @@ assert(not vim.bo.modifiable)
 require('vimuxia.diff').open, core.exec = real_open, exec
 api.nvim_set_current_win(side)
 press('D')
+
+api.nvim_set_current_win(content)
+vim.cmd('rightbelow vsplit')
+local right = api.nvim_get_current_win()
+api.nvim_win_set_width(right, 30)
+api.nvim_set_current_win(content)
+vim.cmd('edit ' .. tmp .. '/alternate')
+api.nvim_win_set_buf(content, home)
+local function widths() return { api.nvim_win_get_width(content), api.nvim_win_get_width(right) } end
+local before, alternate = widths(), vim.fn.bufnr('#')
+tree('one')
+wait(function() return #diff_windows() == 2 end, 'preview')
+core.exec = function(_, _, callback) vim.schedule(function() callback(nil, 'lost') end) end
+message = nil
+move('staged')
+wait(function() return message end, 'preview error')
+eq(0, #diff_windows())
+core.exec = function(machine, argv, callback)
+  return exec(machine, argv, function(...)
+    api.nvim_set_current_win(content)
+    callback(...)
+    message = 'dropped'
+  end)
+end
+message = nil
+move('a%.lua')
+wait(function() return message end, 'dropped preview')
+core.exec = exec
+move('a%.lua')
+wait(function() return #diff_windows() == 2 end, 'preview after a dropped one')
+press('D')
+eq(before, widths())
+api.nvim_set_current_win(content)
+eq(alternate, vim.fn.bufnr('#'))
+api.nvim_win_close(right, true)
+
+tree('empty')
+wait(function() return #diff_windows() == 2 end, 'preview')
+vim.fn.delete(tmp .. '/empty/x')
+press('r')
+wait(function() return find('No changes') end, 'empty rescan')
+eq(0, #diff_windows())
+press('D')
+sh('echo x > "$1/empty/x"')
 
 local function exec_error(machine)
   local done, err
