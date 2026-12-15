@@ -62,7 +62,7 @@ Moving to a file, also with a click, shows a read-only preview of its diff and k
 
 `:VimuxiaDiff` opens the same list for the active terminal, or for the selected line when the sidebar has focus. `:VimuxiaDiff {folder}` uses another folder on the same machine. `:VimuxiaDiff!` also lists repositories inside repositories, such as submodules.
 
-Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, takes too long to scan, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder.
+Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, takes too long to scan, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder. When there is no repository, it offers the ones in the home folder of that machine, except in `Library`, `Music`, `Pictures` and `Movies`. The question uses `vim.ui.select`, so a picker such as Snacks lets you search the folders by typing.
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 

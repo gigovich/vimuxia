@@ -25,6 +25,7 @@ init() { git init -q -b main "$1"; cd "$1"; mkdir -p src/deep; echo one > src/de
 (init clean)
 (init long; seq 40 > n; git add n; git commit -qm2; git update-ref refs/heads/main HEAD; sed 's/^20$/new/' n > m; mv m n)
 mkdir many; (cd many; init a; echo x > x); (cd many; init b; echo x > x); git init -q many/b/inner; echo x > many/b/inner/y
+git init -q home/Library/hidden; git init -q home/b; git init -q home/b/w/t/x/uptime
 mkdir wide; for i in 1 2 3 4 5 6 7 8 9 10 11; do git init -q wide/$i; done
 git init -q outer; mkdir outer/tasks; (cd outer/tasks; init c; echo x > x)
 git init -q -b main mainline; (cd mainline; git commit -q --allow-empty -m1
@@ -65,7 +66,7 @@ end
 
 local state = tmp .. '/state/vimuxia/diff-folders.json'
 local asked
-vim.ui.select = function(items, opts, choice) asked = { items = items, prompt = opts.prompt, choice = choice } end
+vim.ui.select = function(items, opts, choice) asked = { items = items, prompt = opts.prompt, choice = choice, snacks = opts.snacks } end
 local function labels() return vim.tbl_map(function(item) return item.label end, asked.items) end
 
 local vimuxia = require('vimuxia')
@@ -317,9 +318,29 @@ eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF wide', ' Local, 1
 assert(asked.prompt:find('too wide'))
 eq(14, #asked.items)
 press('D')
+local real_exec = core.exec
+core.exec = function(machine, argv, callback)
+  return real_exec(machine, vim.list_extend({ 'env', 'HOME=' .. tmp .. '/home' }, argv), callback)
+end
+local home_labels = vim.list_extend({ 'Type a path…' }, vim.tbl_map(function(name)
+  return vim.fn.fnamemodify(tmp .. '/home' .. name, ':~')
+end, { '', '/b', '/b/w', '/b/w/t', '/b/w/t/x', '/b/w/t/x/uptime' }))
+asked = nil
 tree('nosuch')
-assert(find('Folder not found') and asked.prompt:find('not found'))
-eq({ 'Type a path…' }, labels())
+wait(function() return asked and asked.prompt:find('not found') end, 'home folders')
+eq(home_labels, labels())
+eq('/b', (function()
+  local item = { item = asked.items[3] }
+  asked.snacks.transform(item)
+  return item.text:sub(-2)
+end)())
+asked = nil
+press('f')
+api.nvim_set_current_win(content)
+wait(function() return not find('Loading') end, 'home folders')
+eq(nil, asked)
+api.nvim_set_current_win(side)
+core.exec = real_exec
 press('D')
 tree('broken')
 eq({ ' broken: broken repo' }, body())
@@ -370,8 +391,13 @@ press('f')
 vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
 answer('Type a path…')
 assert(find('Folder not found') and asked)
+assert(vim.tbl_contains(labels(), path('task/t1')))
 press('r')
+asked = nil
+press('f')
+assert(asked and find('Loading'))
 wait(function() return not find('Loading') end, 'scan')
+assert(find('Folder not found'))
 press('D')
 tree('task')
 eq(' Local, 3 repos, saved', lines()[4])

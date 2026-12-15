@@ -17,17 +17,20 @@ local M = {}
 -- status/path pairs or "? path", and "end". A limit of 0 accepts any folder.
 -- A third argument also lists repositories inside repositories.
 local scan = [==[
-case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" "$3" ;; esac
+case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" "$3" "$4" ;; esac
 cd -- "$1" 2>/dev/null || exit 3
 command -v git >/dev/null || exit 4
 export GIT_OPTIONAL_LOCKS=0
 top=$(git rev-parse --show-toplevel 2>/dev/null)
 [ -n "$top" ] && [ -n "$(git ls-files -- . | head -n 1)" ] && cd "$top"
 root=$(pwd -P)
+home=$(cd && pwd -P)
 if [ -e .git ] && [ -z "$3" ]; then repos=$root
 else
   # Testing each folder for .git starts a process per folder, so filter nested repositories here.
-  repos=$(find "$root" -mindepth 1 -maxdepth 4 \( -name node_modules -o -name '.?*' ! -name .git \) -prune \
+  # macOS guards ~/Library and media folders, and searching them is slow.
+  repos=$(find "$root" -mindepth 1 -maxdepth "$4" \( -path "$home/Library" -o -path "$home/Music" \
+    -o -path "$home/Pictures" -o -path "$home/Movies" -o -name node_modules -o -name '.?*' ! -name .git \) -prune \
     -o -name .git -print -prune 2>/dev/null | sed 's,/\.git$,,' |
     awk -v all="$3" '{ r[$0] } END { for (p in r) { q = p; while (!all && sub("/[^/]*$", "", q)) if (q in r) nested = 1
       if (!nested) print p; nested = 0 } }')
@@ -38,7 +41,6 @@ n=$(printf '%s\n' "$repos" | wc -l)
 printf '%s\0' "$root"
 wide=
 if [ "$2" -gt 0 ]; then
-  home=$(cd && pwd -P)
   [ "$n" -gt "$2" ] && wide=1
   for r in "$root" "$repos"; do case $r in / | "$home") wide=1 ;; esac; done
 fi
@@ -434,7 +436,29 @@ end
 
 local load
 
-local function choose_folder(view, tree)
+local function scan_command(folder, limit, nested, depth)
+  return { 'sh', '-c', scan, 'sh', folder, tostring(limit), nested and '1' or '', tostring(depth) }
+end
+
+-- Offers the "found" repositories. A big folder is searched deeper than for a diff, and
+-- without any repository the home folder is searched.
+local function choose_folder(view, tree, found)
+  local scanned = tree.scanned
+  if not found and not tree.jobs.scan then
+    local missing = tree.error == scan_errors[3] or tree.error == scan_errors[5]
+    local from = scanned and scanned.wide and scanned.root ~= '/' and scanned.root
+      or not scanned and missing and '~'
+    if from then
+      run(view, tree, 'scan', scan_command(from, max_repos, true, 6), function(result)
+        draw(tree)
+        if api.nvim_get_current_win() ~= view.win then return end
+        local ok = result and result.code == 0
+        choose_folder(view, tree, ok and parse_scan(result.stdout) or scanned or { repos = {} })
+      end)
+      return draw(tree)
+    end
+  end
+  found = found or scanned
   local function use(folder, save)
     if view.tree ~= tree then return end
     tree.folder, tree.any = folder, true
@@ -457,22 +481,22 @@ local function choose_folder(view, tree)
       if input and vim.trim(input) ~= '' then use(vim.trim(input), true) end
     end)
   end)
-  for _, folder in ipairs(tree.scanned and candidates(tree.scanned) or {}) do
+  for _, folder in ipairs(found and found.root and candidates(found) or {}) do
     add(tree.machine == '' and vim.fn.fnamemodify(folder, ':~') or folder, function() use(folder, true) end)
   end
   local problem = tree.error or tree.reason
   vim.ui.select(items, {
     prompt = (problem and problem .. '. ' or '') .. 'Folder for the diff of this workspace:',
     format_item = function(item) return item.label end,
+    -- Without the result index that Snacks adds, which would match numbers in folder names.
+    snacks = { format = 'text', transform = function(item) item.text = item.item.label end },
   }, function(item)
     if item then item.action() end
   end)
 end
 
 load = function(view, tree, save)
-  local limit = tostring(tree.any and 0 or max_repos)
-  local argv = { 'sh', '-c', scan, 'sh', tree.folder, limit, tree.nested and '1' or '' }
-  run(view, tree, 'scan', argv, function(result, err)
+  run(view, tree, 'scan', scan_command(tree.folder, tree.any and 0 or max_repos, tree.nested, 4), function(result, err)
     if result and result.code ~= 0 then err = scan_errors[result.code] or vim.trim(result.stderr) end
     tree.error, tree.reason = err, nil
     if not err then
