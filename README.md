@@ -50,6 +50,7 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 | `n` | Create a workspace on a machine, or a tab in a workspace |
 | `R` | Rename the selected workspace or tab |
 | `x` | Close the selected workspace or tab after confirmation |
+| `c` | Choose the folder of the workspace, where its new terminals start and `D` looks for changes |
 | `D` | Show the changed files of the workspace or tab in the sidebar |
 | `a` / `r` | Toggle the agents filter / reconnect to Core |
 | `?` / `q` | Show help / close the sidebar |
@@ -63,6 +64,8 @@ Moving to a file, also with a click, shows a read-only preview of its diff and k
 `:VimuxiaDiff` opens the same list for the active terminal, or for the selected line when the sidebar has focus. `:VimuxiaDiff {folder}` uses another folder on the same machine. `:VimuxiaDiff!` also lists repositories inside repositories, such as submodules.
 
 Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, takes too long to scan, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder. The question lists the repositories under the current folder of the workspace, or under `{folder}` after `:VimuxiaDiff {folder}`. With 10 or fewer, it also offers the parent folder, but never the one above your home folder. Folders below the searched one are shown without its path. When there are none, `Search the home folder…` lists the ones in the home folder of that machine. Both lists skip the home folders `Library`, `Music`, `Pictures` and `Movies`. It uses `vim.ui.select`, so a picker such as Snacks lets you search the folders by typing.
+
+`c` on a workspace or tab offers the same folder list, always with `Search the home folder…`, and saves the choice in the shared Herdr layout. `n` on the workspace then starts terminals there, while `n` on a tab still uses the folder of that tab. Running terminals do not move.
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 

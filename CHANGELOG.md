@@ -2,6 +2,12 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `c` in the sidebar sets the folder of a workspace: new terminals start there, and its diff uses it.
+
 ## [0.1.0] - 2026-12-15
 
 First tagged release.

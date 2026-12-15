@@ -566,6 +566,7 @@ function M.open(agents, loaded)
   end
   layout_action('R', 'Rename tab or workspace', rename)
   layout_action('x', 'Close tab or workspace', close_item)
+  layout_action('c', 'Set folder of the workspace', function(row) diff.set_folder(view, row) end)
   layout_action('D', 'Show changed files', function(row) diff.open(view, row) end)
   map('a', 'Toggle agents only', function() M.focus(view, not view.agents) end)
   map('r', 'Reconnect to herdr-core', function() connect(view) end)

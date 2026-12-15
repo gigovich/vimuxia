@@ -84,6 +84,11 @@ local function insert(node, path, file)
   node.file = file
 end
 
+local resolve = [==[
+case $1 in '~' | '~/'*) set -- "$HOME${1#?}" ;; esac
+cd -- "$1" && pwd -P
+]==]
+
 local function parse_scan(out)
   local fields, i = vim.split(out, '\0', { plain = true }), 0
   local function take()
@@ -350,7 +355,7 @@ local function save_folder(key, folder)
     vim.fn.writefile({ vim.json.encode(folders) }, temp)
     assert(vim.uv.fs_rename(temp, path))
   end)
-  if not ok then vim.notify('Vimuxia: cannot save the folder: ' .. err, vim.log.levels.ERROR) end
+  if not ok then vim.notify('Vimuxia: cannot save the diff folder: ' .. err, vim.log.levels.ERROR) end
   return ok
 end
 
@@ -442,6 +447,31 @@ local function scan_command(folder, limit, nested, depth)
   return { 'sh', '-c', scan, 'sh', folder, tostring(limit), nested and '1' or '', tostring(depth) }
 end
 
+-- Asks for one of the found folders, after the given items.
+local function pick(machine, found, items, opts)
+  local function add(label, action) items[#items + 1] = { label = label, action = action } end
+  add('Type a path…', function()
+    local completion = machine == '' and 'dir' or nil
+    vim.ui.input({ prompt = 'Folder: ', default = opts.default, completion = completion }, function(input)
+      if input and vim.trim(input) ~= '' then opts.use(vim.trim(input)) end
+    end)
+  end)
+  if opts.home then add('Search the home folder…', opts.home) end
+  for _, folder in ipairs(found.root and candidates(found) or {}) do
+    local label = machine == '' and vim.fn.fnamemodify(folder, ':~') or folder
+    if vim.startswith(folder, found.root .. '/') then label = folder:sub(#found.root + 2) end
+    add(label, function() opts.use(folder) end)
+  end
+  vim.ui.select(items, {
+    prompt = opts.prompt,
+    format_item = function(item) return item.label end,
+    -- Without the result index that Snacks adds, which would match numbers in folder names.
+    snacks = { format = 'text', transform = function(item) item.text = item.item.label end },
+  }, function(item)
+    if item then item.action() end
+  end)
+end
+
 local choose_folder
 
 -- Lists repositories without comparing them, and deeper than for a diff.
@@ -480,27 +510,13 @@ choose_folder = function(view, tree, found)
       M.open(view, tree.row, { nested = tree.nested })
     end)
   end
-  add('Type a path…', function()
-    local completion = tree.machine == '' and 'dir' or nil
-    vim.ui.input({ prompt = 'Diff folder: ', default = tree.folder, completion = completion }, function(input)
-      if input and vim.trim(input) ~= '' then use(vim.trim(input), true) end
-    end)
-  end)
-  if not found.root then add('Search the home folder…', function() search(view, tree, '~') end) end
-  for _, folder in ipairs(found.root and candidates(found) or {}) do
-    local label = tree.machine == '' and vim.fn.fnamemodify(folder, ':~') or folder
-    if vim.startswith(folder, found.root .. '/') then label = folder:sub(#found.root + 2) end
-    add(label, function() use(folder, true) end)
-  end
   local problem = tree.error or tree.reason
-  vim.ui.select(items, {
+  pick(tree.machine, found, items, {
     prompt = (problem and problem .. '. ' or '') .. 'Folder for the diff of this workspace:',
-    format_item = function(item) return item.label end,
-    -- Without the result index that Snacks adds, which would match numbers in folder names.
-    snacks = { format = 'text', transform = function(item) item.text = item.item.label end },
-  }, function(item)
-    if item then item.action() end
-  end)
+    default = tree.folder,
+    home = not found.root and function() search(view, tree, '~') end,
+    use = function(folder) use(folder, true) end,
+  })
 end
 
 load = function(view, tree, save)
@@ -532,6 +548,43 @@ local function folder_of(row, terminals)
   end
   if term then return spaces.cwd(term) end
   return row.space and row.space.folder
+end
+
+-- Sets where new terminals of the workspace start, and the folder of its diff.
+function M.set_folder(view, row)
+  local cwd = folder_of(row, view.terminals or {})
+  local name = row.tab and row.space.name or row.name
+  if type(name) ~= 'string' or name == '' then name = 'this workspace' end
+  local function report(err) vim.notify('Vimuxia: ' .. err, vim.log.levels.ERROR) end
+  local function use(folder)
+    core.exec(row.machine, { 'sh', '-c', resolve, 'sh', folder }, function(result, err)
+      if err or result.code ~= 0 then return report(err or scan_errors[3] .. ': ' .. folder) end
+      local path = result.stdout:gsub('\n$', '')
+      spaces.set_folder(row, path, function(reason)
+        if reason then return report(reason) end
+        if save_folder(row.machine .. '/' .. row.space.id, path) then
+          vim.notify(('Vimuxia: the folder of %s is now %s'):format(name, path), vim.log.levels.INFO)
+        end
+      end)
+    end)
+  end
+  local function list(from)
+    if view.searching then return end
+    view.searching = true
+    vim.notify('Vimuxia: searching folders for ' .. name, vim.log.levels.INFO)
+    core.exec(row.machine, scan_command(from, -1, true, 6), function(result, err)
+      view.searching = nil
+      if err then report(err) end
+      if api.nvim_get_current_buf() ~= view.buf then return end
+      pick(row.machine, result and result.code == 0 and parse_scan(result.stdout) or {}, {}, {
+        prompt = ('Folder for %s and its new terminals:'):format(name),
+        default = cwd,
+        home = from ~= '~' and function() list('~') end,
+        use = use,
+      })
+    end)
+  end
+  list(cwd and cwd ~= '' and cwd ~= '/' and cwd or '~')
 end
 
 function M.open(view, row, opts)

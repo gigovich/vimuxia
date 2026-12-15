@@ -69,6 +69,15 @@ function M.rename(row, name, callback)
   end, callback)
 end
 
+function M.set_folder(row, folder, callback)
+  edit(row.machine, function(spaces)
+    local target = by_id(spaces, row.space.id)
+    if not target then return 'Workspace was closed' end
+    if target.folder ~= row.space.folder then return 'Folder changed elsewhere; try again' end
+    target.folder = folder
+  end, callback)
+end
+
 function M.close(row, terminals, callback)
   local prefix = row.machine == '' and '' or row.machine .. '/'
   local pending = {}

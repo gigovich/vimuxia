@@ -58,7 +58,9 @@ core.subscribe = function(on_change, on_layout)
   vim.schedule(function() on_layout() push() end)
   return function() stopped = true end
 end
-core.call = function(method, _, callback)
+local written
+core.call = function(method, params, callback)
+  if method == 'doc.set' then written = params end
   vim.schedule(function()
     callback(method == 'machine.list' and { machines = {} } or { version = 1, value = { spaces = spaces } })
   end)
@@ -433,6 +435,38 @@ tree('task')
 answer(path('task'))
 eq({ ['/other'] = '/kept', ['/stask'] = tmp .. '/task' }, vim.json.decode(vim.fn.readfile(state)[1]))
 press('D')
+local info = vim.notify
+vim.notify = function() end
+local function set_folder(label)
+  go(' task%f[%s%z]')
+  asked, written = nil, nil
+  press('cc')
+  wait(function() return asked end, 'workspace folders')
+  eq({ 'Type a path…', 'Search the home folder…' }, vim.list_slice(labels(), 1, 2))
+  assert(vim.tbl_contains(labels(), 't3'))
+  eq('Folder for task and its new terminals:', asked.prompt)
+  local choice = asked
+  choice.choice(choice.items[vim.fn.index(labels(), label) + 1])
+end
+set_folder('t2')
+wait(function() return vim.json.decode(vim.fn.readfile(state)[1])['/stask'] == tmp .. '/task/t2' end, 'saved')
+eq(tmp .. '/task/t2', written.value.spaces[12].folder)
+eq(1, written.version)
+vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
+local failure
+vim.notify = function(text, level) if level == vim.log.levels.ERROR then failure = text end end
+set_folder('Type a path…')
+wait(function() return failure end, 'missing folder')
+assert(failure:find('Folder not found'))
+eq(nil, written)
+asked = nil
+press('c')
+press('D')
+wait(function() return not find('Loading') end, 'scan')
+vim.wait(1000)
+eq(nil, asked)
+press('D')
+vim.notify = info
 terminals.task.foreground.cwd, terminals.task.cwd, spaces[12].folder = '', '', ''
 eq('stask', spaces[12].id)
 tree('task')
