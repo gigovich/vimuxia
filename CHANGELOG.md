@@ -2,13 +2,18 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-15
 
 ### Added
 
-- `c` in the sidebar sets the folder of a workspace: new terminals start there, and its diff uses it.
+- `c` in the sidebar sets the folder of a workspace: new terminals start there, and its diff
+  uses it.
 - Without a picker plugin, the folder list and `:VimuxiaFind` complete names with `Tab` instead of
   showing a numbered list.
+
+### Changed
+
+- The README has tables for the keys of the changed files, and a section about folders.
 
 ## [0.1.0] - 2026-12-15
 
@@ -31,4 +36,5 @@ First tagged release.
 - Only `Ctrl-\` followed by `Ctrl-N` leaves Terminal mode. `Esc` always goes to the program, and
   pressing it twice no longer leaves Terminal mode.
 
+[0.2.0]: https://github.com/gigovich/vimuxia/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gigovich/vimuxia/releases/tag/v0.1.0

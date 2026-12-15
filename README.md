@@ -57,15 +57,37 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 ### Changed files
 
-`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It scans the folder where the selected terminal is now, on its own machine. Inside a repository, it shows the whole repository. Otherwise, it looks for repositories up to three folders deep. Several repositories or worktrees are shown as groups. Git must be installed on that machine.
+`D` lists what differs from the default branch on the remote: commits on your branch, uncommitted changes and new files. It works on local and remote machines, and Git must be installed there. Several repositories or worktrees are shown as groups.
 
-Moving to a file, also with a click, shows a read-only preview of its diff and keeps the focus in the sidebar. `Enter` goes to the diff, where local files are editable and remote files are read-only. There, `]c` and `[c` go to the next and previous change, and `Backspace` in Normal mode returns to the file list. On a folder, `Enter` folds it. The diff is side by side. `s`, or `⇄ View` at the top, switches to one window with the old lines shown between the new ones, and back. Unchanged text is folded: `zo` opens one fold, `zR` opens all. `← Workspaces` at the top, `D` or `Backspace` returns to the workspaces, `r` scans again. `f` chooses the folder for this workspace, for example the folder that holds all worktrees of one task. Vimuxia remembers it on this computer. To undo this, press `f` and choose `Forget the saved folder`. Leaving the list or closing the sidebar also closes the diff.
+| Changed files | Action |
+| --- | --- |
+| Move to a file, or click it | Preview its diff and keep the focus in the list |
+| `Enter` | Go to the diff, or fold a folder |
+| `s` | Switch between side by side and one window with the old lines between the new ones |
+| `f` | Choose another folder for the diff |
+| `r` | Scan again |
+| `D` or `Backspace` | Return to the workspaces |
+
+In the diff, local files are editable and remote files are read-only. `]c` and `[c` go to the next and previous change, and `Backspace` in Normal mode returns to the list. Unchanged text is folded: `zo` opens one fold, `zR` opens all. Leaving the list or closing the sidebar also closes the diff.
 
 `:VimuxiaDiff` opens the same list for the active terminal, or for the selected line when the sidebar has focus. `:VimuxiaDiff {folder}` uses another folder on the same machine. `:VimuxiaDiff!` also lists repositories inside repositories, such as submodules.
 
-Vimuxia asks for a folder when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, takes too long to scan, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder. The question lists the repositories under the current folder of the workspace, or under `{folder}` after `:VimuxiaDiff {folder}`. With 10 or fewer, it also offers the parent folder, but never the one above your home folder. Folders below the searched one are shown without its path. When there are none, `Search the home folder…` lists the ones in the home folder of that machine. Both lists skip the home folders `Library`, `Music`, `Pictures` and `Movies`. It uses `vim.ui.select`, so a picker such as Snacks lets you search the folders by typing. Without one, type part of a name and press `Tab`, or type a path that starts with `/` or `~`.
+### Folders
 
-`c` on a workspace or tab offers the same folder list, always with `Search the home folder…`, and saves the choice in the shared Herdr layout. `n` on the workspace then starts terminals there, while `n` on a tab still uses the folder of that tab. Running terminals do not move.
+The diff uses the folder you saved for the workspace. Without one, it uses the folder where the selected terminal is now. Inside a repository, it shows the whole repository. Otherwise, it looks for repositories up to three folders deep.
+
+| Key | What the chosen folder changes |
+| --- | --- |
+| `f` in the changed files | Only the diff of the workspace, for example to see all worktrees of one task. Vimuxia remembers it on this computer. To undo this, press `f` and choose `Forget the saved folder`. |
+| `c` in the sidebar | The workspace itself, in the shared Herdr layout, and its diff. `n` on the workspace then starts terminals there, while `n` on a tab still uses the folder of that tab. Running terminals do not move. |
+
+Both keys list the repositories under the current folder of the workspace, or under `{folder}` after `:VimuxiaDiff {folder}`. With 10 or fewer, the parent folder is also offered, but never the one above your home folder. `Search the home folder…` lists the repositories in the home folder of that machine. `c` always offers it, and `f` only when there are no repositories. The lists skip `Library`, `Music`, `Pictures` and `Movies` in the home folder.
+
+With a picker such as Snacks, type to search the list. Without one, type part of a name and press `Tab`, or type a path that starts with `/` or `~`.
+
+Vimuxia asks for a folder by itself when the current one does not exist, is your home folder or `/`, has more than 10 repositories, has none, takes too long to scan, or mixes changed branches with different ticket IDs such as `ABC-12` and `ABC-15`. It does not check the size or tickets of a saved folder.
+
+### Terminals
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 
