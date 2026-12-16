@@ -40,6 +40,17 @@ function M.exec(machine, argv, callback)
   vim.schedule(function() callback(nil, tostring(job)) end)
 end
 
+-- Core can wait a minute for an unfinished draft, so there is no timeout here.
+function M.send(address, text, callback)
+  local cmd = { M.bin, 'send', '--json', address, text }
+  local ok, err = pcall(vim.system, cmd, { text = true }, vim.schedule_wrap(function(out)
+    if out.code == 0 then return callback() end
+    local decoded, result = pcall(vim.json.decode, out.stderr)
+    callback(decoded and result.error and result.error.message or 'hc send exited ' .. out.code)
+  end))
+  if not ok then callback(tostring(err)) end
+end
+
 local function update(terminals, event)
   local key, kind, data = event.terminal, event.type, event.data
   local term = terminals[key]

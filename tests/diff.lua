@@ -122,7 +122,7 @@ local function tree(name)
   wait(function() return not find('Loading') end, 'scan')
   return at
 end
-local function body() return vim.list_slice(lines(), 6) end
+local function body() return vim.list_slice(lines(), 7) end
 local function diff_windows()
   return vim.tbl_filter(function(win) return vim.wo[win].diff end, api.nvim_tabpage_list_wins(0))
 end
@@ -134,11 +134,11 @@ end
 
 local list = api.nvim_win_get_buf(side)
 local at = tree('one')
-eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
   ' D del', ' ? end', ' ? sp é',
   ' A staged', ' ? tool.py', ' ? we ird' }, lines())
 eq(40, api.nvim_win_get_width(side))
-eq(7, api.nvim_win_get_cursor(side)[1])
+eq(8, api.nvim_win_get_cursor(side)[1])
 
 local function inline(buf)
   local added, removed, ns = {}, {}, api.nvim_get_namespaces()['vimuxia.inline']
@@ -235,19 +235,29 @@ local function folds()
   end)
 end
 local method = vim.wo[content].foldmethod
+vim.wo[content].foldtext = ''
 tree('long')
 open(' n$')
 eq({ 13, -1, -1, 27 }, folds())
+local function fold_label(win)
+  return api.nvim_win_call(win, function() return vim.fn.foldtextresult(1) end)
+end
+for _, win in ipairs(diff_windows()) do eq('⋯ unchanged lines: 13  [zo]', fold_label(win)) end
 go('View')
 press('<CR>')
 wait(function() return #diff_windows() == 0 end, 'inline folds')
 eq({ 13, -1, -1, 27 }, folds())
+eq('⋯ unchanged lines: 13  [zo]', fold_label(content))
 api.nvim_win_call(content, function() vim.cmd('1foldopen') end)
 api.nvim_exec_autocmds('TextChanged', { buffer = api.nvim_win_get_buf(content) })
 eq({ -1, -1, -1, 27 }, folds())
+api.nvim_win_set_cursor(content, { 22, 0 })
 press('s')
+for _, win in ipairs(diff_windows()) do eq(22, api.nvim_win_get_cursor(win)[1]) end
 press('D')
 eq(method, vim.wo[content].foldmethod)
+eq('', vim.wo[content].foldtext)
+vim.wo[content].foldtext = nil
 vim.cmd('bwipeout ' .. edited_file)
 tree('one')
 wait(function() return #diff_windows() == 2 end, 'first preview')
@@ -341,7 +351,7 @@ tree('many')
 eq({ ' ▾ a  vs main', '   ? x', ' ▾ b  vs main', '   ? inner', '   ? x' }, body())
 press('D')
 tree('wide')
-eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' DIFF wide', ' Local, 11 repos', ' Folder is too wide', ' Press f to choose a folder' }, lines())
 assert(asked.prompt:find('too wide'))
 eq(14, #asked.items)
 press('D')
@@ -401,7 +411,7 @@ end
 local function path(name) return vim.fn.fnamemodify(tmp .. '/' .. name, ':~') end
 asked = nil
 tree('task')
-eq(' Mixed tickets: ABC-1, ABC-2', lines()[5])
+eq(' Mixed tickets: ABC-1, ABC-2', lines()[6])
 assert(find('t1') and find('t2'))
 eq({ 'Show this diff once anyway', 'Type a path…', vim.fn.fnamemodify(tmp, ':~'), path('task'), 't1', 't2', 't3' }, labels())
 answer('Show this diff once anyway')
@@ -411,12 +421,12 @@ press('D')
 tree('task')
 assert(find('Mixed'))
 answer(path('task'))
-eq(' Local, 3 repos, saved', lines()[4])
+eq(' Local, 3 repos, saved', lines()[5])
 press('D')
 asked = nil
 tree('task')
 eq(nil, asked)
-eq(' Local, 3 repos, saved', lines()[4])
+eq(' Local, 3 repos, saved', lines()[5])
 press('f')
 answer('t1')
 assert(find('DIFF t1') and find('saved'))
@@ -448,7 +458,7 @@ wait(function() return not find('Loading') end, 'scan')
 assert(find('Folder not found'))
 press('D')
 tree('task')
-eq(' Local, 3 repos, saved', lines()[4])
+eq(' Local, 3 repos, saved', lines()[5])
 asked = nil
 press('f')
 answer('Forget the saved folder, follow the terminal')
@@ -524,7 +534,7 @@ tree('many')
 assert(find('too wide'))
 vim.ui.input = function(_, done) done('~/b') end
 answer('Type a path…')
-eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 4))
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 5))
 asked = nil
 press('f')
 answer('Forget the saved folder, follow the terminal')
@@ -728,7 +738,7 @@ press('D')
 go('Local')
 press('<CR>')
 command('VimuxiaDiff! ' .. tmp .. '/many/b')
-eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 9))
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' DIFF b', ' Local, 2 repos', '', ' ▾ b  vs main', '   ? inner', '   ? x', ' ▾ inner  vs empty tree' }, vim.list_slice(lines(), 1, 10))
 eq({ tmp .. '/many/' }, vim.fn.getcompletion('VimuxiaDiff ' .. tmp .. '/man', 'cmdline'))
 vimuxia.toggle()
 
@@ -743,6 +753,222 @@ wait(function() return message end, 'Core error')
 assert(message:find('Core is down'))
 core.subscribe = subscribe
 vimuxia.toggle()
+
+vim.fn.delete(state)
+local clipboard = {}
+vim.g.clipboard = { name = 'test', copy = { ['+'] = function(text) clipboard = text end, ['*'] = function() end },
+  paste = { ['+'] = function() return clipboard end, ['*'] = function() return {} end } }
+local answer, question = 3, nil
+local confirm, quiet = vim.fn.confirm, vim.notify
+vim.fn.confirm = function(text) question = text return answer end
+vim.notify = function(text) message = text end
+local one = tmp .. '/one'
+vim.api.nvim_create_autocmd('FileType', { pattern = 'markdown', command = 'setlocal conceallevel=2' })
+local function write(text, keys)
+  eq('acwrite', vim.bo.buftype)
+  api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, '\n'))
+  press(keys or '<C-s>')
+end
+local function copied()
+  api.nvim_set_current_win(side)
+  press('y')
+  return table.concat(clipboard, '\n')
+end
+local function signs(win)
+  local ns = api.nvim_get_namespaces()['vimuxia.annotations']
+  return vim.tbl_map(function(mark) return mark[2] + 1 end,
+    api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), ns, 0, -1, {}))
+end
+
+vimuxia.open()
+side = api.nvim_get_current_win()
+tree('one')
+press('A')
+assert(message:find('no annotations yet'))
+go('DIFF')
+press('a')
+write('whole')
+eq(side, api.nvim_get_current_win())
+assert(find('Annotations: 1') and find('DIFF one  ✎1'))
+go('src/deep')
+press('a')
+write('folder\n\n# /not/a/header')
+go('a%.lua')
+press('a')
+write('file')
+eq(' ▾ src/deep  ✎1', lines()[find('src/deep')])
+eq('   M a.lua  ✎1', lines()[find('a%.lua')])
+
+open('a%.lua')
+local diff_win = api.nvim_get_current_win()
+local text = api.nvim_buf_get_lines(0, 0, -1, false)
+assert(#text > 1)
+eq(1, vim.fn.maparg('ga', 'n', false, true).nowait)
+api.nvim_win_set_cursor(0, { 1, 0 })
+press('ga')
+write('line')
+eq(diff_win, api.nvim_get_current_win())
+eq({ 1 }, signs(diff_win))
+press('Vjga')
+write('range')
+eq('n', api.nvim_get_mode().mode)
+api.nvim_win_set_cursor(0, { 2, 0 })
+press('ga')
+press('u')
+eq({ 'range' }, api.nvim_buf_get_lines(0, 0, -1, false))
+assert(not pcall(vim.cmd.buffer, home))
+press('q')
+local real = api.nvim_get_current_buf()
+local prefix = '# ' .. one
+local file = prefix .. '/src/deep/a.lua'
+local expected = table.concat({ prefix, 'whole', '', prefix .. '/src/deep', 'folder', '', ' # /not/a/header', '',
+  file, 'file', '', file .. '[1-2]', 'range', '', file .. '[1]', 'line', '' }, '\n')
+eq(expected, copied())
+
+press('A')
+eq(0, vim.wo.conceallevel)
+local collected = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+eq(vim.trim(expected), collected)
+write('lost\n' .. collected, ':w<CR>')
+assert(message:find('text before the first') and vim.bo.modified)
+write(file .. '[1]\nnew line\n\n' .. file .. '[999]\nfar\n', ':w<CR>')
+assert(not vim.bo.modified)
+press('q')
+eq(side, api.nvim_get_current_win())
+assert(find('Annotations: 2'))
+eq({ 1, #text }, signs(diff_win))
+for _ = 1, 2 do
+  press('s')
+  eq({ 1, #text }, signs(diff_win))
+end
+
+press('D')
+assert(question:find('not copied: 2') and find('DIFF one'))
+press('q')
+vimuxia.open()
+assert(find('DIFF one'))
+press('a')
+api.nvim_buf_set_lines(0, 0, -1, false, { 'typing' })
+local typing = api.nvim_get_current_win()
+api.nvim_set_current_win(side)
+press('D')
+eq(typing, api.nvim_get_current_win())
+assert(message:find('save or close'))
+press('<C-s>')
+
+local send, sent = core.send, nil
+core.send = function(address, body, callback) sent = { address, body } callback('blocked') end
+terminals.clean.template = 'codex'
+api.nvim_set_current_win(side)
+press('S')
+eq(1, #asked.items)
+assert(asked.items[1].label:find('codex %(clean%)'))
+terminals.one.template = 'claude'
+press('S')
+eq(1, #asked.items)
+assert(asked.items[1].label:find('claude %(one%)'))
+asked.choice(asked.items[1])
+assert(message:find('cannot send annotations: blocked'))
+question = nil
+press('D')
+assert(question and find('DIFF one'))
+core.send = function(address, body, callback) sent = { address, body } callback() end
+press('S')
+asked.choice(asked.items[1])
+eq('one', sent[1])
+eq(false, require('vimuxia.annotations').get('', one).dirty)
+eq(copied(), sent[2])
+local copy = vim.g.clipboard
+local function reload(value)
+  vim.g.clipboard = value
+  vim.g.loaded_clipboard_provider = nil
+  vim.cmd('runtime autoload/provider/clipboard.vim')
+end
+reload({ name = 'broken', copy = { ['+'] = 'false', ['*'] = 'false' }, paste = { ['+'] = 'false', ['*'] = 'false' } })
+press('y')
+assert(message:find('no working clipboard tool'), message)
+eq(sent[2], vim.fn.getreg('"'))
+reload(copy)
+go('a%.lua')
+press('a')
+api.nvim_buf_set_lines(0, 0, -1, false, { '' })
+press('iuncopied<C-s>')
+eq({ 'n', side }, { api.nvim_get_mode().mode, api.nvim_get_current_win() })
+asked = nil
+press('f')
+wait(function() return asked end, 'folder question')
+local folders = asked
+question = nil
+for _, item in ipairs(asked.items) do
+  if item.label:find('vimuxia%-test/one$') then folders.choice(item) end
+end
+wait(function() return find('DIFF one') and not find('Loading') end, 'same folder')
+assert(not question and find('Annotations: 3'), vim.inspect({ question, lines() }))
+answer = 3
+local function use_folder()
+  local input = vim.ui.input
+  vim.ui.input = function(_, callback) callback(tmp .. '/clean') end
+  for _, item in ipairs(folders.items) do if item.label == 'Type a path…' then folders.choice(item) end end
+  vim.ui.input = input
+end
+use_folder()
+assert(find('DIFF one') and #diff_windows() == 2)
+answer = 2
+use_folder()
+eq(0, #diff_windows())
+press('a')
+eq(side, api.nvim_get_current_win())
+wait(function() return find('DIFF clean') and not find('Loading') end, 'other folder')
+assert(find('Annotations: 0'))
+vim.fn.delete(state)
+question = nil
+press('D')
+assert(not question and not find('DIFF'))
+eq({}, api.nvim_buf_get_extmarks(real, api.nvim_get_namespaces()['vimuxia.annotations'], 0, -1, {}))
+core.send, terminals.one.template, terminals.clean.template = send, nil, nil
+
+tree('one')
+assert(find('Annotations: 0'))
+open('del')
+for _, win in ipairs(diff_windows()) do
+  if api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, 1, false)[1] == 'gone' then api.nvim_set_current_win(win) end
+end
+press('gA')
+write('why')
+eq(prefix .. '/del[old 1]\nwhy\n', copied())
+eq(false, require('vimuxia.annotations').get('', one).dirty)
+open('del')
+press('ga')
+write('right side')
+eq(prefix .. '/del\nright side\n\n' .. prefix .. '/del[old 1]\nwhy\n', copied())
+go('del')
+press('a')
+write('changed')
+answer, clipboard = 1, {}
+press('D')
+assert(#clipboard > 0 and not find('DIFF'))
+
+tree('one')
+go('del')
+press('a')
+write('kept')
+vim.cmd.quit()
+vimuxia.open()
+side = api.nvim_get_current_win()
+tree('one')
+assert(find('Annotations: 1'))
+answer = 2
+press('D')
+assert(not find('DIFF'))
+vimuxia.toggle()
+
+local change_at = require('vimuxia.inline').change_at
+local old_text, new_text = { 'a', 'b', 'c', 'd', 'e' }, { 'a', 'X', 'Y', 'c', 'e' }
+eq({ 2, 3, false }, { change_at(old_text, new_text, 3, false) })
+eq({ 2, 2, true }, { change_at(old_text, new_text, 2, true) })
+eq({ 4, 4, true }, { change_at(old_text, new_text, 4, false) })
+eq({}, { change_at(old_text, new_text, 1, false) })
+vim.fn.confirm, vim.notify = confirm, quiet
 
 vim.fn.delete(tmp, 'rf')
 print('ok')

@@ -15,6 +15,22 @@ local function join(lines)
   return table.concat(lines, '\n') .. '\n'
 end
 
+-- Returns the lines of the change at a line of one side: first, last, and whether they are old.
+-- A side without lines in the change gives the lines of the other side.
+function M.change_at(base, current, line, old)
+  for _, hunk in ipairs(vim.text.diff(join(base), join(current), { result_type = 'indices' })) do
+    local start, count = unpack(hunk, old and 1 or 3)
+    local from = math.max(start, 1)
+    if line >= from and line < from + math.max(count, 1) then
+      if count == 0 then
+        old = not old
+        start, count = unpack(hunk, old and 1 or 3)
+      end
+      return start, start + count - 1, old
+    end
+  end
+end
+
 -- Marks new lines and shows old ones as virtual lines. Returns the line of each change.
 local function decorate(buf, base)
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
@@ -51,24 +67,28 @@ local function decorate(buf, base)
   return changes
 end
 
--- Adds Normal mode mappings to a buffer that may be the user's file. Existing buffer
--- mappings win. Returns a function that removes the added ones.
+-- Adds mappings, for Normal mode by default, to a buffer that may be the user's file. Existing
+-- buffer mappings win. Returns a function that removes the added ones.
 function M.map(buf, maps)
   local added = {}
   api.nvim_buf_call(buf, function()
     for key, map in pairs(maps) do
-      if vim.fn.maparg(key, 'n', false, true).buffer ~= 1 then
-        vim.keymap.set('n', key, map[2], { buffer = buf, desc = map[1] })
-        added[key] = map[2]
+      for _, mode in ipairs(map[3] or { 'n' }) do
+        if vim.fn.maparg(key, mode, false, true).buffer ~= 1 then
+          -- LazyVim has longer mappings that start with ga.
+          vim.keymap.set(mode, key, map[2], { buffer = buf, desc = map[1], nowait = true })
+          added[#added + 1] = { mode, key, map[2] }
+        end
       end
     end
   end)
   return function()
     if not api.nvim_buf_is_valid(buf) then return end
     api.nvim_buf_call(buf, function()
-      for key, action in pairs(added) do
+      for _, map in ipairs(added) do
+        local mode, key, action = unpack(map)
         -- Another plugin may have replaced or removed the mapping.
-        if vim.fn.maparg(key, 'n', false, true).callback == action then vim.keymap.del('n', key, { buffer = buf }) end
+        if vim.fn.maparg(key, mode, false, true).callback == action then vim.keymap.del(mode, key, { buffer = buf }) end
       end
     end)
   end

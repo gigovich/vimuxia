@@ -2,6 +2,21 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Annotations in the diff: `a` in the changed files for a file, a folder or the entire diff, `ga` for
+  lines and `gA` for a whole change. `A` edits all of them, `y` copies them and `S` sends them to an
+  agent. Vimuxia asks before it removes annotations that are not copied or sent.
+
+### Fixed
+
+- A closed fold in the diff shows how many unchanged lines it hides. In LazyVim it looked like the
+  last line of the file.
+- Both sides of the diff stay aligned when the mouse wheel scrolls one without focus, and after
+  switching the view.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

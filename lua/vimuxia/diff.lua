@@ -1,4 +1,5 @@
 local api = vim.api
+local annotations = require('vimuxia.annotations')
 local core = require('vimuxia.herdr')
 local inline = require('vimuxia.inline')
 local spaces = require('vimuxia.spaces')
@@ -7,7 +8,9 @@ local ns = api.nvim_create_namespace('vimuxia.diff')
 local max_repos = 10
 local width = 40
 local side_by_side = true
-local window_options = { 'winbar', 'foldenable', 'foldexpr', 'foldlevel', 'foldmethod' }
+local window_options = { 'winbar', 'foldenable', 'foldexpr', 'foldlevel', 'foldmethod', 'foldtext' }
+-- LazyVim's empty 'foldtext' makes a closed fold look like the last line of the file.
+local foldtext = [[printf('⋯ unchanged lines: %d  [zo]', v:foldend - v:foldstart + 1)]]
 local status_hl = { A = 'Added', ['?'] = 'Added', D = 'Removed' }
 local scan_errors = { [3] = 'Folder not found', [4] = 'Git is not installed', [5] = 'No Git repository here' }
 local M = {}
@@ -146,6 +149,7 @@ local function close_diff(tree)
   local win, previous = diff.win, diff.previous
   if diff.clear then diff.clear() end
   if diff.unmap then diff.unmap() end
+  for buf in pairs(diff.sides) do annotations.clear(buf) end
   -- Closing fails when the user has left only this window open.
   pcall(api.nvim_win_close, diff.base_win, true)
   if diff.sizes and #api.nvim_tabpage_list_wins(0) == diff.windows then vim.cmd(diff.sizes) end
@@ -170,6 +174,40 @@ local function close_diff(tree)
   end
 end
 
+local function mark(tree)
+  local diff = tree.diff
+  if not diff or not tree.notes then return end
+  for buf, old in pairs(diff.sides) do
+    if api.nvim_buf_is_valid(buf) then annotations.mark(tree.notes, buf, diff.file.key, old) end
+  end
+end
+
+local function annotate_lines(tree, whole)
+  local diff, buf = tree.diff, api.nvim_get_current_buf()
+  if not diff or not tree.notes then return end
+  local path, old = diff.file.key, diff.sides[buf]
+  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  -- The side of a new or deleted file that has no text.
+  if #lines == 1 and lines[1] == '' then return annotations.edit(tree.notes, annotations.target(path)) end
+  local first, last = vim.fn.line('.'), vim.fn.line('v')
+  if whole then
+    local current = diff.sides[diff.buf] and { '' } or api.nvim_buf_get_lines(diff.buf, 0, -1, false)
+    first, last, old = inline.change_at(diff.base, current, first, old)
+    if not first then return vim.notify('Vimuxia: no change under the cursor', vim.log.levels.INFO) end
+  elseif vim.fn.mode() == 'n' then
+    return annotations.edit_line(tree.notes, path, first, old)
+  else
+    if first > last then first, last = last, first end
+    vim.cmd('normal! \27')
+  end
+  annotations.edit(tree.notes, annotations.target(path, first, last, old))
+end
+
+-- Nvim binds scrolling and the cursor only after a Normal mode command in the window.
+local function sync(win)
+  api.nvim_win_call(win, function() vim.cmd.normal({ vim.keycode('<Ignore>'), bang = true }) end)
+end
+
 -- A preview is plain text, so browsing does not load files or start language servers.
 local function open_diff(view, tree, file, base, kind, current, editable)
   local last = tree.diff and tree.diff.win
@@ -183,13 +221,16 @@ local function open_diff(view, tree, file, base, kind, current, editable)
   local previous = api.nvim_win_get_buf(win)
   local diff = {
     win = win, buf = buf, created = not content, previous = previous, options = {},
-    file = file, editable = editable,
+    file = file, editable = editable, sides = { [buf] = deleted },
   }
   tree.diff = diff
   diff.reopen = function()
     local keep = editable and api.nvim_win_is_valid(win) and api.nvim_win_call(win, vim.fn.winsaveview)
     open_diff(view, tree, file, base, kind, current, editable)
-    if keep and tree.diff then api.nvim_win_call(tree.diff.win, function() vim.fn.winrestview(keep) end) end
+    mark(tree)
+    if not keep or not tree.diff then return end
+    api.nvim_win_call(tree.diff.win, function() vim.fn.winrestview(keep) end)
+    if tree.diff.base_win then sync(tree.diff.win) end
   end
   -- A history buffer would be wiped here and could not come back.
   diff.bufhidden = vim.bo[previous].bufhidden
@@ -208,24 +249,48 @@ local function open_diff(view, tree, file, base, kind, current, editable)
     local encoding = vim.bo[buf].fileencoding
     if encoding ~= '' and encoding ~= 'utf-8' then old = vim.iconv(base, encoding, 'utf-8') or base end
   end
-  local keys = { ['<BS>'] = { 'Back to changed files', function() api.nvim_set_current_win(view.win) end } }
+  diff.base = to_lines(old)
+  local keys = {
+    ['<BS>'] = { 'Back to changed files', function() api.nvim_set_current_win(view.win) end },
+    ga = { 'Annotate line or selection', function() annotate_lines(tree) end, { 'n', 'x' } },
+    gA = { 'Annotate change', function() annotate_lines(tree, true) end },
+  }
   diff.unmap = inline.map(buf, keys)
   for _, name in ipairs(window_options) do diff.options[name] = vim.wo[win][name] end
+  vim.wo[win][0].foldtext = foldtext
   local path = file.path:gsub('%c', ' '):gsub('%%', '%%%%')
   local base_name = file.repo.base_name:gsub('%%', '%%%%')
   if not side_by_side then
     vim.wo[win][0].winbar = ' ' .. path .. '  vs ' .. base_name
     if deleted then return inline.show_deleted(buf) end
-    diff.clear = inline.show(win, buf, to_lines(old))
+    diff.clear = inline.show(win, buf, diff.base)
     return
   end
   -- 'equalalways' resizes other splits when the base window opens and closes.
   diff.sizes, diff.windows = vim.fn.winrestcmd(), #api.nvim_tabpage_list_wins(0)
   diff.base_win = api.nvim_open_win(scratch(old, file.path), false, { split = 'left', win = win })
-  inline.map(api.nvim_win_get_buf(diff.base_win), keys)
+  local base_buf = api.nvim_win_get_buf(diff.base_win)
+  diff.sides[base_buf] = true
+  inline.map(base_buf, keys)
+  vim.wo[diff.base_win][0].foldtext = foldtext
   vim.wo[diff.base_win][0].winbar = ' ' .. base_name .. ': ' .. path
   vim.wo[win][0].winbar = ' ' .. path
   for _, side in ipairs({ diff.base_win, win }) do api.nvim_win_call(side, vim.cmd.diffthis) end
+  -- The mouse wheel scrolls only the window under it when another one has focus.
+  api.nvim_create_autocmd('WinScrolled', {
+    callback = function()
+      if tree.diff ~= diff then return true end
+      local event, focused = vim.v.event, api.nvim_get_current_win()
+      local base_moved, moved = event[tostring(diff.base_win)], event[tostring(win)]
+      if base_moved and moved then return end
+      local side = base_moved and diff.base_win or moved and win
+      if not side or side == focused then return end
+      -- Scrolling one side must not move the cursor where the user is typing.
+      vim.wo[side][0].cursorbind = false
+      sync(side)
+      vim.wo[side][0].cursorbind = true
+    end,
+  })
 end
 
 local function draw(tree)
@@ -234,7 +299,10 @@ local function draw(tree)
   local lines, rows, marks = {}, {}, {}
   local current = tree.rows[api.nvim_win_get_cursor(tree.win)[1]]
   local selected, first, changed
+  local total, counts = annotations.counts(tree.notes)
   local function add(line, row, hl, start, length)
+    local count = row and row.path and counts[annotations.target(row.path)]
+    if count then line = line .. '  ✎' .. count end
     lines[#lines + 1] = line:gsub('%c', ' ')
     if hl then marks[#marks + 1] = { #lines - 1, start or 0, (start or 0) + (length or #line), hl } end
     if not row then return end
@@ -243,8 +311,8 @@ local function draw(tree)
     if current and current.key and current.key == row.key then selected = #lines end
   end
   local function fold(label, key, depth)
-    local indent = (' '):rep(depth * 2 + 1)
-    add(indent .. (tree.collapsed[key] and '▸ ' or '▾ ') .. label, { key = key }, 'Directory')
+    local arrow = tree.collapsed[key] and '▸ ' or '▾ '
+    add((' '):rep(depth * 2 + 1) .. arrow .. label, { key = key, path = key:sub(1, -2) }, 'Directory')
     return not tree.collapsed[key]
   end
   local function walk(node, path, depth)
@@ -268,7 +336,7 @@ local function draw(tree)
     for _, name in ipairs(files) do
       local file = node.children[name].file
       local indent = depth * 2 + 1
-      add((' '):rep(indent) .. file.status .. ' ' .. name, { key = file.key, file = file },
+      add((' '):rep(indent) .. file.status .. ' ' .. name, { key = file.key, path = file.key, file = file },
         status_hl[file.status] or 'Changed', indent, 1)
     end
   end
@@ -281,7 +349,8 @@ local function draw(tree)
   add(' ← Workspaces', { action = tree.back }, 'Special')
   local mode = side_by_side and 'side by side' or 'inline'
   add(' ⇄ View: ' .. mode .. '  [s]', { key = 'view', action = tree.switch }, 'Special')
-  add(' DIFF ' .. vim.fs.basename(folder), nil, 'Title')
+  add((' ✎ Annotations: %d  [A]'):format(total), { key = 'annotations', action = tree.annotations }, 'Special')
+  add(' DIFF ' .. vim.fs.basename(folder), scanned and { key = 'diff', path = folder }, 'Title')
   if tree.error then
     add(' ' .. machine .. loading, nil, 'Comment')
     add(' ' .. tree.error, nil, 'DiagnosticError')
@@ -415,6 +484,7 @@ local function open_file(view, tree, file, focus)
     local text = kind ~= 'dir' and not (base .. current):find('\0', 1, true)
     if text then
       open_diff(view, tree, file, base, kind, current, focus)
+      mark(tree)
       if focus and tree.diff then api.nvim_set_current_win(tree.diff.win) end
     elseif not focus then
       close_diff(tree)
@@ -497,6 +567,13 @@ choose_folder = function(view, tree, found)
   found = found or same and tree.scanned or { repos = {} }
   local function use(folder, save)
     if view.tree ~= tree then return end
+    if folder ~= tree.folder and not (tree.scanned and folder == tree.scanned.root) then
+      if not annotations.leave(tree.notes) then return end
+      cancel(tree)
+      tree.jobs = {}
+      close_diff(tree)
+      tree.notes, tree.opened = nil, nil
+    end
     tree.folder, tree.any = folder, true
     load(view, tree, save)
   end
@@ -506,8 +583,8 @@ choose_folder = function(view, tree, found)
   if tree.saved then
     add('Forget the saved folder, follow the terminal', function()
       if view.tree ~= tree then return end
+      if not require('vimuxia.sidebar').focus(view, view.agents) then return end
       save_folder(tree.key, nil)
-      require('vimuxia.sidebar').focus(view, view.agents)
       M.open(view, tree.row, { nested = tree.nested })
     end)
   end
@@ -526,6 +603,12 @@ load = function(view, tree, save)
     tree.error, tree.reason = err, nil
     if not err then
       tree.scanned = parse_scan(result.stdout)
+      tree.notes = annotations.get(tree.machine, tree.scanned.root)
+      tree.notes.on_change = function()
+        if view.tree ~= tree then return end
+        draw(tree)
+        mark(tree)
+      end
       if not tree.any then tree.reason = scope_problem(tree.scanned) end
       if save and tree.key and save_folder(tree.key, tree.scanned.root) then tree.saved = true end
     end
@@ -624,6 +707,14 @@ function M.open(view, row, opts)
     draw(tree)
     if tree.diff then tree.diff.reopen() end
   end
+  function tree.annotations() annotations.edit_all(tree.notes) end
+  local function annotate()
+    local item = tree.rows[api.nvim_win_get_cursor(0)[1]]
+    if tree.notes and item and item.path then
+      return annotations.edit(tree.notes, annotations.target(item.path))
+    end
+    vim.notify('Vimuxia: select a file, a folder or the DIFF line', vim.log.levels.INFO)
+  end
   local function enter()
     local item = tree.rows[api.nvim_win_get_cursor(0)[1]]
     if not item then return end
@@ -642,6 +733,12 @@ function M.open(view, row, opts)
   map('D', 'Back to workspaces', tree.back)
   map('<BS>', 'Back to workspaces', tree.back)
   map('s', 'Switch between side by side and inline', tree.switch)
+  map('a', 'Annotate file or folder, or the entire diff on the DIFF line', annotate)
+  map('A', 'Open all annotations', tree.annotations)
+  map('y', 'Copy all annotations', function() annotations.copy(tree.notes) end)
+  map('S', 'Send all annotations to an agent', function()
+    annotations.send(tree.notes, sidebar.agents(view, row))
+  end)
   map('r', 'Scan again', function() load(view, tree) end)
   map('f', 'Choose the folder for this workspace', function() choose_folder(view, tree) end)
   map('q', 'Close sidebar', function() sidebar.close(view) end)
@@ -662,12 +759,14 @@ end
 
 function M.close(view)
   local tree = view.tree
+  if not annotations.leave(tree.notes) then return false end
   view.tree = nil
   cancel(tree)
   close_diff(tree)
   api.nvim_win_set_buf(view.win, view.buf)
   vim.bo[view.buf].bufhidden = 'wipe'
   api.nvim_win_set_width(view.win, tree.width)
+  return true
 end
 
 return M

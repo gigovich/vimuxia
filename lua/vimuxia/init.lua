@@ -25,10 +25,10 @@ end
 
 local function show(agents)
   if visible() then
-    sidebar.focus(view, agents)
-  else
-    view = sidebar.open(agents)
+    return sidebar.focus(view, agents)
   end
+  view = sidebar.open(agents)
+  return true
 end
 
 function M.toggle()
@@ -46,14 +46,12 @@ function M.diff(folder, nested)
   local selected = visible() and vim.api.nvim_get_current_win() == view.win
   -- The sidebar can have another local directory than the window that ran the command.
   local opts = { selected = selected, folder = folder ~= '' and folder or nil, nested = nested, cwd = vim.fn.getcwd() }
-  show(false)
-  sidebar.diff(view, opts)
+  if show(false) then sidebar.diff(view, opts) end
 end
 
 function M.find()
   if visible() then
-    sidebar.focus(view, false)
-    sidebar.find(view)
+    if sidebar.focus(view, false) then sidebar.find(view) end
   else
     sidebar.find(nil, function(loaded) view = sidebar.open(false, loaded) end)
   end

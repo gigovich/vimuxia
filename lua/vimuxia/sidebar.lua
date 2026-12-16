@@ -340,6 +340,24 @@ rebuild = function(view)
   api.nvim_win_set_cursor(view.win, { selected or active or first or math.min(pos, #lines), 0 })
 end
 
+-- Running agents of the row's workspace, or of its whole machine when there are none.
+function M.agents(view, row)
+  local tree = { hosts = view.hosts, terminals = view.terminals, agents = true, rows = {} }
+  rebuild(tree)
+  local all, own = {}, {}
+  for line = 1, #tree.lines do
+    local item = tree.rows[line]
+    if item and item.term and item.machine == row.machine then
+      local state = tree.statuses[line] and ', ' .. tree.statuses[line] or ''
+      local label = ('%s (%s%s)  %s'):format(item.name, item.key, state, spaces.cwd(item.term) or '')
+      local agent = { address = item.key, label = label }
+      all[#all + 1] = agent
+      if row.space and item.space and item.space.id == row.space.id then own[#own + 1] = agent end
+    end
+  end
+  return #own > 0 and own or all
+end
+
 local function render(view)
   if not valid(view) then
     if not view.win then view.stop() end
@@ -437,6 +455,7 @@ local function close_item(row, terminals)
 end
 
 function M.close(view)
+  if view.tree and not diff.close(view) then return end
   local tab = api.nvim_win_get_tabpage(view.win)
   if vim.fn.winlayout(api.nvim_tabpage_get_number(tab))[1] == 'leaf' then
     api.nvim_buf_delete(api.nvim_win_get_buf(view.win), { force = true })
@@ -597,10 +616,11 @@ function M.open(agents, loaded)
 end
 
 function M.focus(view, agents)
-  if view.tree then diff.close(view) end
+  if view.tree and not diff.close(view) then return false end
   api.nvim_set_current_win(view.win)
   view.agents = agents
   render(view)
+  return true
 end
 
 return M

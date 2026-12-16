@@ -66,11 +66,44 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 | `s` | Switch between side by side and one window with the old lines between the new ones |
 | `f` | Choose another folder for the diff |
 | `r` | Scan again |
+| `a` | Annotate the selected file or folder, or the entire diff on the `DIFF` line |
+| `A` / `y` / `S` | Open / copy / send all [annotations](#annotations) |
 | `D` or `Backspace` | Return to the workspaces |
 
 In the diff, local files are editable and remote files are read-only. `]c` and `[c` go to the next and previous change, and `Backspace` in Normal mode returns to the list. Unchanged text is folded: `zo` opens one fold, `zR` opens all. Leaving the list or closing the sidebar also closes the diff.
 
 `:VimuxiaDiff` opens the same list for the active terminal, or for the selected line when the sidebar has focus. `:VimuxiaDiff {folder}` uses another folder on the same machine. `:VimuxiaDiff!` also lists repositories inside repositories, such as submodules.
+
+### Annotations
+
+Write comments on a diff, then give all of them to an agent. The changed files show how many you have.
+
+| In the diff | Action |
+| --- | --- |
+| `ga` | Annotate the line, or edit the annotation that covers it. In Visual mode, annotate the selected lines |
+| `gA` | Annotate the whole change under the cursor |
+
+`Ctrl-S` saves an annotation and closes its window. `q` in Normal mode closes it and asks about unsaved text. Save an empty text to remove the annotation.
+
+In the changed files, `A` opens all annotations in one window, where you can edit or remove them. `y` copies them to the clipboard. `S` sends them to an agent of the workspace, or of the machine when the workspace has none, and presses Enter, so the agent starts at once. Without a clipboard tool, `y` uses the unnamed register. They have this format:
+
+```
+# /home/me/project
+Comment for the entire diff
+
+# /home/me/project/src/a.lua
+Comment for a file or folder
+
+# /home/me/project/src/a.lua[12-15]
+Comment for lines
+
+# /home/me/project/src/a.lua[old 8]
+Comment for a deleted line
+```
+
+Returning to the workspaces, choosing another folder or closing the sidebar with `q` removes the annotations. If some are not copied or sent yet, Vimuxia asks first. `:q` cannot ask, so it keeps them until you open the same diff again. Annotations are not saved to disk, so they are lost when Neovim closes.
+
+Line numbers do not follow later edits of the file. The inline view has no mark for annotations on deleted lines. While a diff is open, `ga` hides the built-in character info and the LazyVim keys `gai` and `gao`.
 
 ### Folders
 
