@@ -2,6 +2,13 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-22
+
+### Fixed
+
+- Claude Code's input prompt could split across extra rows after focus or a resize.
+- Full-width lines stay aligned when a terminal is hidden during a resize.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added
@@ -51,6 +58,7 @@ First tagged release.
 - Only `Ctrl-\` followed by `Ctrl-N` leaves Terminal mode. `Esc` always goes to the program, and
   pressing it twice no longer leaves Terminal mode.
 
+[0.3.1]: https://github.com/gigovich/vimuxia/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/gigovich/vimuxia/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gigovich/vimuxia/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gigovich/vimuxia/releases/tag/v0.1.0
