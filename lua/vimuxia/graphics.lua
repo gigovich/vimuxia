@@ -218,27 +218,48 @@ local function remember(state, address)
   detached[address] = saved
 end
 
--- Neovim 0.12 drops the APC event if the last fragment contains just the
--- terminator. Feed libvterm whole Kitty commands even across PTY reads.
+-- Neovim 0.12's libvterm arms autowrap one cell early after CSI REP.
+-- Leave the last two cells to ordinary text, so REP itself never ends in
+-- the penultimate column, even when the run fills the entire row.
+local function repeat_cells(data, previous)
+  if not data:find('\27%[%d*b') then return data end
+  return (data:gsub('()\27%[(%d*)b', function(at, digits)
+    if #digits > 5 then return end
+    local before = data:sub(math.max(1, at - 4), at - 1)
+    if at <= 4 then before = previous .. before end
+    local char = before:match('[ -~\194-\244][\128-\191]*$')
+    if not char or vim.fn.strwidth(char) ~= 1 then return end
+    local count = tonumber(digits) or 1
+    if count <= 1 then return char end
+    if count == 2 then return char .. char end
+    return '\27[' .. (count - 2) .. 'b' .. char .. char
+  end))
+end
+
 local function send(state, data)
-  if not state.graphics then
-    api.nvim_chan_send(state.channel, data)
-    return
-  end
   if state.tail then
     data = state.tail .. data
     state.tail = nil
   end
-  local cut = data:find('\27_G[^\27\7]*\27?$')
+  -- Keep incomplete REP commands across PTY reads. Neovim also drops
+  -- Kitty APC events if the last fragment contains just the terminator.
+  local cut
+  if state.graphics then
+    cut = data:find('\27_G[^\27\7]*\27?$')
+    if not cut and data:sub(-2) == '\27_' then cut = #data - 1 end
+  end
   if not cut then
-    if data:sub(-2) == '\27_' then cut = #data - 1
-    elseif data:byte(-1) == 27 then cut = #data end
+    cut = data:byte(-1) == 27 and #data or data:find('\27%[%d*$', -7)
   end
   if cut and #data - cut < 8192 then
     state.tail = data:sub(cut)
     data = data:sub(1, cut - 1)
   end
-  if data ~= '' then api.nvim_chan_send(state.channel, data) end
+  if data == '' then return end
+  -- The preceding UTF-8 character may itself straddle two reads.
+  local previous = state.previous or ''
+  state.previous = (#data < 4 and previous .. data or data):sub(-4)
+  api.nvim_chan_send(state.channel, repeat_cells(data, previous))
 end
 
 local function restore(state, vt)
@@ -340,6 +361,12 @@ function M.history(buf, term, text, cmd, done)
   return true
 end
 
+-- Match nvim_open_term's text grid, excluding the winbar and any gutter.
+local function viewport(win)
+  local info = vim.fn.getwininfo(win)[1]
+  return math.max(1, info.width - info.textoff), info.height
+end
+
 function M.start(buf, term, cmd)
   local graphics = supported()
   local scope = graphics and cache.scope(term)
@@ -351,9 +378,9 @@ function M.start(buf, term, cmd)
   state.loading = { mark = api.nvim_buf_set_extmark(buf, ns, 0, 0, {
     virt_text = { { '    Loading history…', 'Comment' } }, virt_text_pos = 'overlay',
   }) }
+  local width, height = viewport(api.nvim_get_current_win())
   local job = vim.fn.jobstart(cmd, {
-    -- winheight() excludes the winbar, unlike nvim_win_get_height().
-    pty = true, width = api.nvim_win_get_width(0), height = vim.fn.winheight(0),
+    pty = true, width = width, height = height,
     on_stdout = function(_, lines) output(state, lines) end,
     on_exit = function(_, status)
       if state.closed then return end
@@ -382,16 +409,23 @@ function M.start(buf, term, cmd)
       callback = function(ev) request(state, ev.data) end,
     })
   end
-  local function resize()
+  local function apply_size()
     if state.closed or state.exited then return end
     if snapshots[buf] then
-      snapshots[buf].resize = resize
-      return
+      snapshots[buf].resize = apply_size
+    else
+      vim.fn.jobresize(job, width, height)
     end
+  end
+  local function resize()
+    if next(state.images) then redraw(state) end
     local win = vim.fn.bufwinid(buf)
     if win == -1 then return end
-    vim.fn.jobresize(job, api.nvim_win_get_width(win), vim.fn.winheight(win))
-    if next(state.images) then redraw(state) end
+    local cols, rows = viewport(win)
+    if rows > 0 and (cols ~= width or rows ~= height) then
+      width, height = cols, rows
+      apply_size()
+    end
   end
   api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, { group = group, callback = resize })
   -- Restoring a cached terminal can change its viewport without resizing
@@ -405,10 +439,9 @@ function M.start(buf, term, cmd)
       vim.schedule(resize)
     end,
   })
-  api.nvim_create_autocmd('BufWinLeave', {
-    group = group, buffer = buf,
-    callback = function() if next(state.images) then redraw(state) end end,
-  })
+  -- A split can resize and hide the terminal before WinResized fires.
+  -- Its hidden grid keeps that last size and still receives live output.
+  api.nvim_create_autocmd('BufWinLeave', { group = group, buffer = buf, callback = resize })
   api.nvim_create_autocmd({ 'WinScrolled', 'WinEnter', 'TabEnter', 'WinClosed' }, {
     group = group,
     callback = function() if next(state.images) then redraw(state) end end,

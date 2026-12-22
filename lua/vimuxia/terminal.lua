@@ -95,7 +95,10 @@ local function display(sidebar, direction, title, buf)
     win = api.nvim_open_win(buf, true, { split = direction or 'right', win = win or sidebar })
   end
   local wo = vim.wo[win][0]
+  -- A dynamic status column can shrink libvterm without a WinResized event.
+  -- Keep the entire split available to the PTY, including on cached returns.
   wo.number, wo.relativenumber, wo.signcolumn = false, false, 'no'
+  wo.foldcolumn, wo.statuscolumn = '0', ''
   wo.winbar = ' ' .. title:gsub('%%', '%%%%')
   return buf
 end
