@@ -28,7 +28,7 @@ function M.target(path, first, last, old)
   return ('%s[%s%d%s]'):format(path, old and 'old ' or '', first, last > first and '-' .. last or '')
 end
 
-local function parse_target(target)
+function M.parse_target(target)
   local path, old, first, last = target:match('^(.*)%[(o?l?d? ?)(%d+)%-?(%d*)%]$')
   if not path then return { path = target } end
   first = tonumber(first)
@@ -38,28 +38,38 @@ end
 function M.counts(notes)
   local total, by_path = 0, {}
   for target in pairs(notes and notes.items or {}) do
-    local path = parse_target(target).path
+    local path = M.parse_target(target).path
     total, by_path[path] = total + 1, (by_path[path] or 0) + 1
   end
   return total, by_path
 end
 
-local function clean(text)
+function M.clean(text)
   text = text:gsub('^%s*\n', ''):gsub('%s+$', '')
   return (('\n' .. text):gsub('\n# /', '\n # /'):sub(2))
 end
 
-local function render(notes)
-  local targets = vim.tbl_keys(notes.items)
+function M.sorted(items)
+  local targets = vim.tbl_keys(items)
   table.sort(targets, function(a, b)
-    local x, y = parse_target(a), parse_target(b)
+    local x, y = M.parse_target(a), M.parse_target(b)
     if x.path ~= y.path then return x.path < y.path end
     if x.first ~= y.first then return (x.first or 0) < (y.first or 0) end
     return a < b
   end)
+  return targets
+end
+
+function M.render(notes)
   return table.concat(vim.tbl_map(function(target)
     return '# ' .. target .. '\n' .. notes.items[target] .. '\n'
-  end, targets), '\n')
+  end, M.sorted(notes.items)), '\n')
+end
+
+-- Comments of a pull request go to the agent together with the annotations.
+local function render_all(notes)
+  local own, comments = M.render(notes), notes.comments and M.render(notes.comments) or ''
+  return own .. (own ~= '' and comments ~= '' and '\n' or '') .. comments
 end
 
 local function parse(lines)
@@ -76,7 +86,7 @@ local function parse(lines)
     end
   end
   for name, block in pairs(blocks) do
-    local text = clean(table.concat(block, '\n'))
+    local text = M.clean(table.concat(block, '\n'))
     if text ~= '' then items[name] = text end
   end
   return items
@@ -88,8 +98,17 @@ local function update(notes, items)
   if notes.on_change then notes.on_change() end
 end
 
+-- Removes published annotations, but keeps those that changed since then.
+function M.remove(notes, published)
+  local items = {}
+  for target, text in pairs(notes.items) do
+    if published[target] ~= text then items[target] = text end
+  end
+  update(notes, items)
+end
+
 -- Unsaved text stops any action that would lose or ignore it.
-local function close_editor()
+function M.close_editor()
   if not editor or not api.nvim_win_is_valid(editor.win) then return true end
   if vim.bo[editor.buf].modified then
     api.nvim_set_current_win(editor.win)
@@ -101,7 +120,7 @@ local function close_editor()
 end
 
 local function open_editor(title, text, height, save)
-  if not close_editor() then return end
+  if not M.close_editor() then return end
   local buf = api.nvim_create_buf(false, true)
   api.nvim_buf_set_name(buf, 'vimuxia://annotations/' .. buf)
   -- Undo must not remove the initial text.
@@ -145,34 +164,43 @@ function M.edit(notes, target)
   local text = notes.items[target] or ''
   open_editor(vim.fs.basename(target), text, 8, function(lines)
     local items = vim.deepcopy(notes.items)
-    local new = clean(table.concat(lines, '\n'))
+    local new = M.clean(table.concat(lines, '\n'))
     items[target] = new ~= '' and new or nil
     update(notes, items)
   end)
 end
 
+-- The annotations that cover the line.
+function M.at_line(notes, path, line, old)
+  local items = {}
+  for target, text in pairs(notes.items) do
+    local at = M.parse_target(target)
+    if at.path == M.target(path) and at.first and at.old == old and at.first <= line and line <= at.last then
+      items[target] = text
+    end
+  end
+  return items
+end
+
 -- Edits the closest annotation that covers the line, or adds one for the line.
 function M.edit_line(notes, path, line, old)
   local found, size = M.target(path, line, line, old), math.huge
-  for target in pairs(notes.items[found] and {} or notes.items) do
-    local at = parse_target(target)
-    if at.path == M.target(path) and at.first and at.old == old and at.first <= line and line <= at.last
-      and at.last - at.first < size then
-      found, size = target, at.last - at.first
-    end
+  for target in pairs(notes.items[found] and {} or M.at_line(notes, path, line, old)) do
+    local at = M.parse_target(target)
+    if at.last - at.first < size then found, size = target, at.last - at.first end
   end
   M.edit(notes, found)
 end
 
-local function ready(notes)
-  if not close_editor() then return false end
-  if notes and next(notes.items) then return true end
+local function ready(notes, render)
+  if not M.close_editor() then return false end
+  if notes and render(notes) ~= '' then return true end
   notify('no annotations yet; press a on a file, or ga in its diff')
 end
 
 function M.edit_all(notes)
-  if not ready(notes) then return end
-  open_editor('Annotations', vim.trim(render(notes)), math.floor(vim.o.lines * 0.8), function(lines)
+  if not ready(notes, M.render) then return end
+  open_editor('Annotations', vim.trim(M.render(notes)), math.floor(vim.o.lines * 0.8), function(lines)
     local items, err = parse(lines)
     if err then return err end
     update(notes, items)
@@ -180,8 +208,8 @@ function M.edit_all(notes)
 end
 
 function M.copy(notes)
-  if not ready(notes) then return end
-  vim.fn.setreg('"', render(notes))
+  if not ready(notes, render_all) then return end
+  vim.fn.setreg('"', render_all(notes))
   -- A clipboard tool that fails only prints a message.
   if vim.fn.has('clipboard') == 1
     and api.nvim_exec2([[call setreg('+', getreg('"'))]], { output = true }).output == '' then
@@ -193,7 +221,7 @@ function M.copy(notes)
 end
 
 function M.send(notes, agents)
-  if not ready(notes) then return end
+  if not ready(notes, render_all) then return end
   if #agents == 0 then return notify('no running agents on this machine') end
   require('vimuxia.select').select(agents, {
     prompt = 'Send annotations to:',
@@ -202,7 +230,7 @@ function M.send(notes, agents)
     if not agent then return end
     local items = notes.items
     notify('sending annotations to ' .. agent.label)
-    core.send(agent.address, render(notes), function(err)
+    core.send(agent.address, render_all(notes), function(err)
       if err then return notify('cannot send annotations: ' .. err, 'ERROR') end
       if notes.items == items then notes.dirty = false end
       notify('annotations sent to ' .. agent.label)
@@ -212,8 +240,9 @@ end
 
 -- Ends the review. Returns false when the user wants to stay.
 function M.leave(notes)
-  if not close_editor() then return false end
-  if not notes then return true end
+  if not M.close_editor() then return false end
+  -- A running submission removes the annotations itself, and a failed one must not lose them.
+  if not notes or notes.submitting then return true end
   if notes.dirty then
     local prompt = ('Annotations that are not copied: %d. They will be lost.'):format(M.counts(notes))
     local choice = vim.fn.confirm(prompt, '&Copy and leave\n&Leave without copying\n&Stay', 1, 'Warning')
@@ -228,18 +257,23 @@ function M.clear(buf)
   if api.nvim_buf_is_valid(buf) then api.nvim_buf_clear_namespace(buf, ns, 0, -1) end
 end
 
-function M.mark(notes, buf, path, old)
-  M.clear(buf)
-  for target, text in pairs(notes.items) do
-    local at = parse_target(target)
+local function add_marks(items, buf, path, old, sign, hl, hint)
+  for target, text in pairs(items) do
+    local at = M.parse_target(target)
     if at.path == M.target(path) and at.first and at.old == old then
       local line = math.max(1, math.min(at.first, api.nvim_buf_line_count(buf)))
       api.nvim_buf_set_extmark(buf, ns, line - 1, 0, {
-        sign_text = '✎', sign_hl_group = 'DiagnosticInfo',
-        virt_text = { { ' ✎ ' .. text:match('[^\n]*'), 'DiagnosticInfo' } },
+        sign_text = sign, sign_hl_group = hl,
+        virt_text = { { (' %s %s%s'):format(sign, text:match('[^\n]*'), hint), hl } },
       })
     end
   end
+end
+
+function M.mark(notes, buf, path, old)
+  M.clear(buf)
+  add_marks(notes.items, buf, path, old, '✎', 'DiagnosticInfo', '')
+  if notes.comments then add_marks(notes.comments.items, buf, path, old, '●', 'DiagnosticWarn', '  [K]') end
 end
 
 return M

@@ -68,6 +68,7 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 | `r` | Scan again |
 | `a` | Annotate the selected file or folder, or the entire diff on the `DIFF` line |
 | `A` / `y` / `S` | Open / copy / send all [annotations](#annotations) |
+| `p` | Choose a [pull request](#pull-requests), or return to the local changes |
 | `D` or `Backspace` | Return to the workspaces |
 
 In the diff, local files are editable and remote files are read-only. `]c` and `[c` go to the next and previous change, and `Backspace` in Normal mode returns to the list. Unchanged text is folded: `zo` opens one fold, `zR` opens all. Leaving the list or closing the sidebar also closes the diff.
@@ -101,20 +102,37 @@ Comment for lines
 Comment for a deleted line
 ```
 
-Returning to the workspaces, choosing another folder or closing the sidebar with `q` removes the annotations. If some are not copied or sent yet, Vimuxia asks first. `:q` cannot ask, so it keeps them until you open the same diff again. Annotations are not saved to disk, so they are lost when Neovim closes.
+Returning to the workspaces, choosing another folder or pull request, or closing the sidebar with `q` removes the annotations. If some are not copied or sent yet, Vimuxia asks first. `:q` cannot ask, so it keeps them until you open the same diff again. Annotations are not saved to disk, so they are lost when Neovim closes.
 
 Line numbers do not follow later edits of the file. The inline view has no mark for annotations on deleted lines. While a diff is open, `ga` hides the built-in character info and the LazyVim keys `gai` and `gao`.
 
+### Pull requests
+
+Press `p` in the changed files to review a GitHub pull request. The list has the pull requests of the branches in the shown repositories and worktrees, and the ones in these repositories that wait for your review. It needs the [GitHub CLI](https://cli.github.com/) on the machine of the workspace, logged in with `gh auth login`. In a clone of a fork, add the original repository as the `upstream` remote, or run `gh repo set-default {owner}/{repo}` with it.
+
+The diff then shows the code of the pull request, not your files, and both sides are read-only. Vimuxia fetches missing commits, but does not check out or change any branch. A warning appears when the worktree of the branch is at another commit.
+
+| Key | Action |
+| --- | --- |
+| `C` in the changed files | Read all open review comments |
+| `K` in the diff | Read the review comments on the line |
+| `P` in the changed files | Publish your annotations as one review: comment, approve or request changes |
+| `p` | Choose another pull request, or `Local changes` |
+
+`P` always asks before it publishes. Annotations on lines become review comments. Notes on files, folders and the entire diff go to the text of the review, and so do lines that are too far from a change for GitHub. On your own pull request you can comment, but not approve or request changes.
+
+`y` and `S` also include the open review comments, so an agent can fix them. Other people wrote these comments: read them before you send them to an agent. Resolved comments and the general conversation of the pull request are not shown.
+
 ### Folders
 
-The diff uses the folder you saved for the workspace. Without one, it uses the folder where the selected terminal is now. Inside a repository, it shows the whole repository. Otherwise, it looks for repositories up to three folders deep.
+`D` on a workspace line uses the folder you saved for the workspace, or else the folder of the workspace. If the workspace has no folder, it uses the folder of its first terminal. `D` on a tab line always uses the folder where its terminal is now. `:VimuxiaDiff` outside the sidebar uses the saved folder of the workspace, or else the folder of the active terminal. Inside a repository, it shows the whole repository. Otherwise, it looks for repositories up to three folders deep.
 
 | Key | What the chosen folder changes |
 | --- | --- |
-| `f` in the changed files | Only the diff of the workspace, for example to see all worktrees of one task. Vimuxia remembers it on this computer. To undo this, press `f` and choose `Forget the saved folder`. |
+| `f` in the changed files | Only the diff of the workspace, for example to see all worktrees of one task. Vimuxia remembers it on this computer. To undo this, press `f` and choose `Forget the saved folder`. The diff of a tab line does not remember it. |
 | `c` in the sidebar | The workspace itself, in the shared Herdr layout, and its diff. `n` on the workspace then starts terminals there, while `n` on a tab still uses the folder of that tab. Running terminals do not move. |
 
-Both keys list the repositories under the current folder of the workspace, or under `{folder}` after `:VimuxiaDiff {folder}`. With 10 or fewer, the parent folder is also offered, but never the one above your home folder. `Search the home folder…` lists the repositories in the home folder of that machine. `c` always offers it, and `f` only when there are no repositories. The lists skip `Library`, `Music`, `Pictures` and `Movies` in the home folder.
+Both keys list the repositories under the current folder of the workspace, under the folder of the terminal on a tab line, or under `{folder}` after `:VimuxiaDiff {folder}`. With 10 or fewer, the parent folder is also offered, but never the one above your home folder. `Search the home folder…` lists the repositories in the home folder of that machine. `c` always offers it, and `f` only when there are no repositories. The lists include all Git worktrees of the found repositories, also the ones in hidden folders like `~/.codex/worktrees`, and start with folders that have the ticket ID of the workspace. The search skips `Library`, `Music`, `Pictures` and `Movies` in the home folder.
 
 With a picker such as Snacks, type to search the list. Without one, type part of a name and press `Tab`, or type a path that starts with `/` or `~`.
 

@@ -2,6 +2,24 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `p` in the changed files shows a GitHub pull request of the worktrees, or one that waits for your
+  review. `C` and `K` show its open review comments, `S` sends them to an agent, and `P` publishes
+  your annotations as a review.
+
+### Changed
+
+- `D` on a workspace line compares the folder of the workspace, and `D` on a tab line compares the
+  folder of its terminal. Only the workspace line uses and saves the folder chosen with `f`.
+
+### Fixed
+
+- The folder lists include Git worktrees outside the searched folder or in hidden folders, and show
+  folders with the ticket ID of the workspace first.
+
 ## [0.3.2] - 2026-12-28
 
 ### Fixed

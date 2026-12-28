@@ -2,6 +2,7 @@ local api = vim.api
 local annotations = require('vimuxia.annotations')
 local core = require('vimuxia.herdr')
 local inline = require('vimuxia.inline')
+local pr = require('vimuxia.pr')
 local spaces = require('vimuxia.spaces')
 local terminal = require('vimuxia.terminal')
 local ns = api.nvim_create_namespace('vimuxia.diff')
@@ -18,7 +19,7 @@ local M = {}
 -- Output is NUL-separated: the root, then per repository "wide", "list" or "bad" and its path,
 -- or "repo" path branch base-name base, its files as
 -- status/path pairs or "? path", and "end". A limit of 0 accepts any folder,
--- and -1 only lists the repositories.
+-- and -1 only lists the repositories, with all their worktrees.
 -- A third argument also lists repositories inside repositories.
 local scan = [==[
 case $1 in '~' | '~/'*) set -- "$HOME${1#?}" "$2" "$3" "$4" ;; esac
@@ -49,6 +50,13 @@ if [ "$2" -ne 0 ]; then
   [ "$2" -lt 0 ] && wide=list
   for r in "$root" "$repos"; do case $r in / | "$home") wide=wide ;; esac; done
 fi
+# Worktrees can be outside the folder, or in a hidden one.
+[ "$2" -ge 0 ] || repos=$(printf '%s\n' "$repos" | while IFS= read -r r; do
+  printf '%s\n' "$r"
+  [ -f "$r/.git" ] || [ -d "$r/.git/worktrees" ] || continue
+  git -C "$r" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
+    while IFS= read -r w; do [ ! -e "$w/.git" ] || printf '%s\n' "$w"; done
+done | sort -u)
 printf '%s\n' "$repos" | sort | while IFS= read -r r; do
   [ -z "$wide" ] || { printf '%s\0%s\0' "$wide" "$r"; continue; }
   cd "$r" 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || { printf 'bad\0%s\0' "$r"; continue; }
@@ -68,12 +76,19 @@ done
 ]==]
 
 -- Output is the base size, the base text, the current kind, then the current text.
+-- With a fourth argument, the current text comes from this commit and not from the disk.
 local pair = [==[
 cd -- "$1" || exit 3
 base() { git cat-file blob "$2:$3" 2>/dev/null; }
 printf '%d\n' "$(base "$@" | wc -c)"
 base "$@"
-if [ -L "$3" ]; then echo link; readlink -n "$3"
+if [ -n "$4" ]; then
+  case $(git ls-tree "$4" -- "$3") in
+    '') echo none ;;
+    160000* | 040000*) echo dir ;;
+    *) echo file; git cat-file blob "$4:$3" ;;
+  esac
+elif [ -L "$3" ]; then echo link; readlink -n "$3"
 elif [ -f "$3" ]; then echo file; cat -- "$3"
 elif [ -d "$3" ]; then echo dir
 else echo none; fi
@@ -212,7 +227,7 @@ end
 local function open_diff(view, tree, file, base, kind, current, editable)
   local last = tree.diff and tree.diff.win
   close_diff(tree)
-  local is_local = editable and tree.machine == '' and kind == 'file'
+  local is_local = editable and tree.machine == '' and kind == 'file' and not tree.pr
   local deleted = kind == 'none' and not side_by_side
   local buf = is_local and vim.fn.bufadd(file.repo.path .. '/' .. file.path)
     or scratch(deleted and base or current, file.path)
@@ -255,6 +270,11 @@ local function open_diff(view, tree, file, base, kind, current, editable)
     ga = { 'Annotate line or selection', function() annotate_lines(tree) end, { 'n', 'x' } },
     gA = { 'Annotate change', function() annotate_lines(tree, true) end },
   }
+  if tree.pr then
+    keys.K = { 'Read the review comments on the line', function()
+      pr.show_line(tree.pr_data.comments, file.key, diff.sides[api.nvim_get_current_buf()])
+    end }
+  end
   diff.unmap = inline.map(buf, keys)
   for _, name in ipairs(window_options) do diff.options[name] = vim.wo[win][name] end
   vim.wo[win][0].foldtext = foldtext
@@ -300,9 +320,12 @@ local function draw(tree)
   local current = tree.rows[api.nvim_win_get_cursor(tree.win)[1]]
   local selected, first, changed
   local total, counts = annotations.counts(tree.notes)
+  local _, comment_counts = annotations.counts(tree.pr_data and tree.pr_data.comments)
   local function add(line, row, hl, start, length)
     local count = row and row.path and counts[annotations.target(row.path)]
     if count then line = line .. '  ✎' .. count end
+    count = row and row.file and comment_counts[annotations.target(row.path)]
+    if count then line = line .. '  ●' .. count end
     lines[#lines + 1] = line:gsub('%c', ' ')
     if hl then marks[#marks + 1] = { #lines - 1, start or 0, (start or 0) + (length or #line), hl } end
     if not row then return end
@@ -342,7 +365,7 @@ local function draw(tree)
   end
 
   local machine = tree.machine == '' and 'Local' or tree.machine
-  local loading = tree.jobs.scan and ' Loading…' or ''
+  local loading = (tree.jobs.scan or tree.listing) and ' Loading…' or ''
   local repos = scanned and scanned.repos or {}
   local single = #repos == 1 and repos[1].base and repos[1]
   local folder = single and single.path or scanned and scanned.root or tree.folder
@@ -350,7 +373,13 @@ local function draw(tree)
   local mode = side_by_side and 'side by side' or 'inline'
   add(' ⇄ View: ' .. mode .. '  [s]', { key = 'view', action = tree.switch }, 'Special')
   add((' ✎ Annotations: %d  [A]'):format(total), { key = 'annotations', action = tree.annotations }, 'Special')
-  add(' DIFF ' .. vim.fs.basename(folder), scanned and { key = 'diff', path = folder }, 'Title')
+  local title = 'DIFF ' .. vim.fs.basename(folder)
+  if tree.pr then
+    local open = tree.pr_data and tree.pr_data.open or 0
+    add((' ● Open comments: %d  [C]'):format(open), { key = 'comments', action = tree.comments }, 'Special')
+    title = ('PR #%d %s'):format(tree.pr.number, tree.pr.title)
+  end
+  add(' ' .. title, scanned and { key = 'diff', path = folder }, 'Title')
   if tree.error then
     add(' ' .. machine .. loading, nil, 'Comment')
     add(' ' .. tree.error, nil, 'DiagnosticError')
@@ -358,7 +387,13 @@ local function draw(tree)
     add(' ' .. machine .. loading, nil, 'Comment')
   else
     local scope = single and ', vs ' .. single.base_name or (', %d repos'):format(#repos)
-    add(' ' .. machine .. scope .. (tree.saved and ', saved' or '') .. loading, nil, 'Comment')
+    if tree.pr then
+      local author = tree.pr_data.author and tree.pr_data.author.login or 'ghost'
+      scope = scope .. ', ' .. pr.state(tree.pr_data) .. ', by ' .. author
+    elseif tree.saved then
+      scope = scope .. ', saved'
+    end
+    add(' ' .. machine .. scope .. loading, nil, 'Comment')
     add(tree.reason and ' ' .. tree.reason or '', nil, 'DiagnosticWarn')
     for _, repo in ipairs(repos) do
       local key = repo.path .. '/'
@@ -377,7 +412,7 @@ local function draw(tree)
     end
     if not changed and not scanned.wide then add(' No changes', nil, 'Comment') end
   end
-  if tree.error or tree.reason then add(' Press f to choose a folder', nil, 'Comment') end
+  if not tree.pr and (tree.error or tree.reason) then add(' Press f to choose a folder', nil, 'Comment') end
   tree.rows = rows
   vim.bo[tree.buf].modifiable = true
   api.nvim_buf_set_lines(tree.buf, 0, -1, false, lines)
@@ -428,12 +463,16 @@ local function save_folder(key, folder)
   return ok
 end
 
+local function ticket_of(text)
+  local ticket = text:match('%f[%w]%a[%a%d]*%-%d+%f[^%w]')
+  return ticket and ticket:upper()
+end
+
 local function scope_problem(scanned)
   if scanned.wide then return 'Folder is too wide' end
   local seen, tickets = {}, {}
   for _, repo in ipairs(scanned.repos) do
-    local ticket = next(repo.children) and repo.branch:match('%f[%w]%a[%a%d]*%-%d+%f[^%w]')
-    ticket = ticket and ticket:upper()
+    local ticket = next(repo.children) and ticket_of(repo.branch)
     if ticket and not seen[ticket] then
       seen[ticket] = true
       tickets[#tickets + 1] = ticket
@@ -443,20 +482,31 @@ local function scope_problem(scanned)
 end
 
 -- Every found repository, the folders that lead to it, and one level above a narrow scope.
-local function candidates(scanned)
-  local seen = { [scanned.root] = true }
+-- Folders with the ticket ID of the workspace come first.
+local function candidates(scanned, ticket)
+  local seen, inside = { [scanned.root] = true }, {}
   for _, repo in ipairs(scanned.repos) do
     local path = repo.path
+    if path ~= scanned.root and not vim.startswith(path, scanned.root:gsub('/$', '') .. '/') then
+      seen[path], seen[vim.fs.dirname(path)] = true, true
+    else
+      inside[#inside + 1] = path
+    end
     while not seen[path] do
       seen[path] = true
       if #path > #scanned.root then path = vim.fs.dirname(path) end
     end
   end
-  if not scanned.wide and #scanned.repos <= max_repos then
-    seen[vim.fs.dirname(#scanned.repos == 1 and scanned.repos[1].path or scanned.root)] = true
+  if not scanned.wide and #inside <= max_repos then
+    seen[vim.fs.dirname(#inside == 1 and inside[1] or scanned.root)] = true
   end
   local folders = vim.tbl_keys(seen)
-  table.sort(folders)
+  local pattern = ticket and '%f[%w]' .. vim.pesc(ticket) .. '%f[^%w]'
+  local function rank(folder) return pattern and folder:upper():find(pattern) and 0 or 1 end
+  table.sort(folders, function(a, b)
+    if rank(a) ~= rank(b) then return rank(a) < rank(b) end
+    return a < b
+  end)
   return folders
 end
 
@@ -467,7 +517,7 @@ local function open_file(view, tree, file, focus)
     return api.nvim_set_current_win(diff.win)
   end
   tree.shown, tree.opened = file.key, focus
-  local argv = { 'sh', '-c', pair, 'sh', file.repo.path, file.repo.base, file.path }
+  local argv = { 'sh', '-c', pair, 'sh', file.repo.path, file.repo.base, file.path, file.repo.head or '' }
   run(view, tree, 'pair', argv, function(result, err)
     if api.nvim_get_current_win() ~= view.win then
       tree.shown = nil
@@ -513,6 +563,16 @@ end
 
 local load
 
+-- Forgets the shown diff. Returns false when the user wants to stay.
+local function reset(tree)
+  if not annotations.leave(tree.notes) then return false end
+  cancel(tree)
+  tree.jobs, tree.listing = {}, nil
+  close_diff(tree)
+  tree.notes, tree.opened = nil, nil
+  return true
+end
+
 local function scan_command(folder, limit, nested, depth)
   return { 'sh', '-c', scan, 'sh', folder, tostring(limit), nested and '1' or '', tostring(depth) }
 end
@@ -527,7 +587,7 @@ local function pick(machine, found, items, opts)
     end)
   end)
   if opts.home then add('Search the home folder…', opts.home) end
-  for _, folder in ipairs(found.root and candidates(found) or {}) do
+  for _, folder in ipairs(found.root and candidates(found, opts.ticket) or {}) do
     local label = machine == '' and vim.fn.fnamemodify(folder, ':~') or folder
     if vim.startswith(folder, found.root .. '/') then label = folder:sub(#found.root + 2) end
     add(label, function() opts.use(folder) end)
@@ -568,11 +628,7 @@ choose_folder = function(view, tree, found)
   local function use(folder, save)
     if view.tree ~= tree then return end
     if folder ~= tree.folder and not (tree.scanned and folder == tree.scanned.root) then
-      if not annotations.leave(tree.notes) then return end
-      cancel(tree)
-      tree.jobs = {}
-      close_diff(tree)
-      tree.notes, tree.opened = nil, nil
+      if not reset(tree) then return end
     end
     tree.folder, tree.any = folder, true
     load(view, tree, save)
@@ -581,7 +637,7 @@ choose_folder = function(view, tree, found)
   local function add(label, action) items[#items + 1] = { label = label, action = action } end
   if tree.reason then add('Show this diff once anyway', function() use(tree.folder) end) end
   if tree.saved then
-    add('Forget the saved folder, follow the terminal', function()
+    add('Forget the saved folder', function()
       if view.tree ~= tree then return end
       if not require('vimuxia.sidebar').focus(view, view.agents) then return end
       save_folder(tree.key, nil)
@@ -590,25 +646,99 @@ choose_folder = function(view, tree, found)
   end
   local problem = tree.error or tree.reason
   pick(tree.machine, found, items, {
-    prompt = (problem and problem .. '. ' or '') .. 'Folder for the diff of this workspace:',
+    prompt = (problem and problem .. '. ' or '')
+      .. (tree.key and 'Folder for the diff of this workspace:' or 'Folder for this diff:'),
     default = tree.folder,
+    ticket = ticket_of(tree.row.space and tree.row.space.name or '') or ticket_of(tree.cwd),
     home = not found.root and function() search(view, tree, '~') end,
     use = function(folder) use(folder, true) end,
   })
 end
 
+local function use_notes(view, tree, key)
+  tree.notes = annotations.get(tree.machine, key)
+  tree.notes.on_change = function()
+    if view.tree ~= tree then return end
+    draw(tree)
+    mark(tree)
+  end
+end
+
+local function show_first(view, tree)
+  if tree.opened then return end
+  tree.shown = nil
+  if not preview(view, tree) and api.nvim_get_current_win() == view.win then close_diff(tree) end
+end
+
+local function load_pr(view, tree)
+  pr.load(tree.run, tree.pr, function(data, out, err)
+    tree.error, tree.reason = err, nil
+    if not err then
+      tree.pr_data, tree.scanned = data, parse_scan(out)
+      local repo = tree.scanned.repos[1]
+      repo.head = data.headRefOid
+      if tree.pr.own and repo.branch ~= repo.head then tree.reason = 'The worktree is not at the PR commit' end
+      use_notes(view, tree, tree.pr.path .. '#' .. tree.pr.url)
+      local notes = tree.notes
+      local version = repo.base .. repo.head
+      if notes.version and notes.version ~= version then
+        -- A file that is still loading would show the old version.
+        if tree.jobs.pair then tree.jobs.pair:kill('sigterm') end
+        tree.jobs.pair = nil
+        close_diff(tree)
+        tree.opened = nil
+        vim.notify('Vimuxia: the pull request changed; check the lines of your annotations', vim.log.levels.WARN)
+      end
+      notes.version = version
+      notes.comments = data.comments
+    end
+    draw(tree)
+    show_first(view, tree)
+    mark(tree)
+  end)
+  draw(tree)
+end
+
+local function choose_pr(view, tree)
+  if tree.listing then return end
+  local repos = vim.tbl_filter(function(repo) return repo.base end, tree.repos or {})
+  if #repos == 0 then return vim.notify('Vimuxia: no repositories to search for pull requests', vim.log.levels.INFO) end
+  tree.listing = true
+  pr.list(tree.run, repos, function(items, errors)
+    tree.listing = nil
+    draw(tree)
+    if #errors > 0 then vim.notify('Vimuxia: ' .. table.concat(errors, '\n'), vim.log.levels.WARN) end
+    if api.nvim_get_current_win() ~= view.win then return end
+    if tree.pr then table.insert(items, 1, { label = 'Local changes' }) end
+    if #items == 0 then
+      if #errors == 0 then vim.notify('Vimuxia: no pull requests for these branches', vim.log.levels.INFO) end
+      return
+    end
+    require('vimuxia.select').select(items, {
+      prompt = 'Pull request to review:',
+      format_item = function(item)
+        return item.label or ('%s#%d  %s  (%s%s)'):format(item.name, item.number, item.title, pr.state(item),
+          item.own and '' or ', waits for your review')
+      end,
+    }, function(item)
+      if not item or view.tree ~= tree or not reset(tree) then return end
+      tree.pr, tree.pr_data, tree.scanned, tree.error, tree.reason = item.url and item, nil, nil, nil, nil
+      if tree.pr then item.machine = tree.machine end
+      load(view, tree)
+    end)
+  end)
+  draw(tree)
+end
+
 load = function(view, tree, save)
+  if tree.pr then return load_pr(view, tree) end
   run(view, tree, 'scan', scan_command(tree.folder, tree.any and 0 or max_repos, tree.nested, 4), function(result, err)
     if result and result.code ~= 0 then err = scan_errors[result.code] or vim.trim(result.stderr) end
     tree.error, tree.reason = err, nil
     if not err then
       tree.scanned = parse_scan(result.stdout)
-      tree.notes = annotations.get(tree.machine, tree.scanned.root)
-      tree.notes.on_change = function()
-        if view.tree ~= tree then return end
-        draw(tree)
-        mark(tree)
-      end
+      tree.repos = tree.scanned.repos
+      use_notes(view, tree, tree.scanned.root)
       if not tree.any then tree.reason = scope_problem(tree.scanned) end
       if save and tree.key and save_folder(tree.key, tree.scanned.root) then tree.saved = true end
     end
@@ -617,21 +747,20 @@ load = function(view, tree, save)
       or err and vim.startswith(err, 'Command ')
     draw(tree)
     if ask and api.nvim_get_current_win() == view.win then choose_folder(view, tree) end
-    if tree.opened then return end
-    tree.shown = nil
-    if not preview(view, tree) and api.nvim_get_current_win() == view.win then close_diff(tree) end
+    show_first(view, tree)
   end)
   draw(tree)
 end
 
+-- A terminal line follows its terminal, a workspace line uses the folder of the workspace.
 local function folder_of(row, terminals)
-  local term = row.term
-  if not term and row.space then
+  local term, space = row.term, row.space
+  if not term and space then
+    if type(space.folder) == 'string' and space.folder ~= '' then return space.folder end
     local prefix = row.machine == '' and '' or row.machine .. '/'
-    spaces.each(row.space, function(id) term = term or terminals[prefix .. id] end)
+    spaces.each(space, function(id) term = term or terminals[prefix .. id] end)
   end
-  if term then return spaces.cwd(term) end
-  return row.space and row.space.folder
+  return term and spaces.cwd(term)
 end
 
 -- Sets where new terminals of the workspace start, and the folder of its diff.
@@ -663,6 +792,7 @@ function M.set_folder(view, row)
       pick(row.machine, result and result.code == 0 and parse_scan(result.stdout) or {}, {}, {
         prompt = ('Folder for %s and its new terminals:'):format(name),
         default = cwd,
+        ticket = ticket_of(name) or ticket_of(cwd or ''),
         home = from ~= '~' and function() list('~') end,
         use = use,
       })
@@ -675,7 +805,8 @@ function M.open(view, row, opts)
   opts = opts or {}
   view.diff_pending = nil
   local sidebar = require('vimuxia.sidebar')
-  local key = row.space and row.machine .. '/' .. row.space.id
+  -- A tab line has no saved folder: it always follows its terminal.
+  local key = row.space and not row.tab and row.machine .. '/' .. row.space.id
   local saved = key and not opts.folder and saved_folders()[key] or nil
   local cwd = opts.folder or folder_of(row, view.terminals or {})
   if row.machine == '' and opts.cwd then
@@ -701,6 +832,7 @@ function M.open(view, row, opts)
   api.nvim_win_set_buf(view.win, buf)
   api.nvim_win_set_width(view.win, width)
 
+  function tree.run(...) run(view, tree, ...) end
   function tree.back() sidebar.focus(view, view.agents) end
   function tree.switch()
     side_by_side = not side_by_side
@@ -708,6 +840,15 @@ function M.open(view, row, opts)
     if tree.diff then tree.diff.reopen() end
   end
   function tree.annotations() annotations.edit_all(tree.notes) end
+  function tree.comments()
+    if tree.pr_data then return pr.show_all(tree.pr_data.comments) end
+    vim.notify('Vimuxia: press p to choose a pull request first', vim.log.levels.INFO)
+  end
+  local function submit()
+    if not tree.pr_data then return tree.comments() end
+    pr.submit(tree.run, tree.pr, tree.pr_data, tree.notes,
+      function() if view.tree == tree then load(view, tree) end end)
+  end
   local function annotate()
     local item = tree.rows[api.nvim_win_get_cursor(0)[1]]
     if tree.notes and item and item.path then
@@ -740,7 +881,13 @@ function M.open(view, row, opts)
     annotations.send(tree.notes, sidebar.agents(view, row))
   end)
   map('r', 'Scan again', function() load(view, tree) end)
-  map('f', 'Choose the folder for this workspace', function() choose_folder(view, tree) end)
+  map('f', 'Choose the folder for this workspace', function()
+    if not tree.pr then return choose_folder(view, tree) end
+    vim.notify('Vimuxia: press p and choose Local changes first', vim.log.levels.INFO)
+  end)
+  map('p', 'Choose a pull request, or the local changes', function() choose_pr(view, tree) end)
+  map('C', 'Read the open review comments', tree.comments)
+  map('P', 'Publish annotations as a review on GitHub', submit)
   map('q', 'Close sidebar', function() sidebar.close(view) end)
   api.nvim_create_autocmd('BufWipeout', {
     buffer = buf, once = true,
@@ -760,10 +907,8 @@ end
 
 function M.close(view)
   local tree = view.tree
-  if not annotations.leave(tree.notes) then return false end
+  if not reset(tree) then return false end
   view.tree = nil
-  cancel(tree)
-  close_diff(tree)
   api.nvim_win_set_buf(view.win, view.buf)
   vim.bo[view.buf].bufhidden = 'wipe'
   api.nvim_win_set_width(view.win, tree.width)

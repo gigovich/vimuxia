@@ -26,6 +26,8 @@ init() { git init -q -b main "$1"; cd "$1"; mkdir -p src/deep; echo one > src/de
 (init long; seq 40 > n; git add n; git commit -qm2; git update-ref refs/heads/main HEAD; sed 's/^20$/new/' n > m; mv m n)
 mkdir many; (cd many; init a; echo x > x); (cd many; init b; echo x > x); git init -q many/b/inner; echo x > many/b/inner/y
 git init -q home/Library/hidden; git init -q home/b; git init -q home/b/w/t/x/uptime
+(git init -q -b main trees/repos/r; mkdir trees/ABC-7-logs; cd trees/repos/r; git commit -q --allow-empty -m1
+  git worktree add -q ../../node-18/.codex/ABC-7-fix/r; git worktree add -q ../../gone; rm -r ../../gone)
 mkdir wide; for i in 1 2 3 4 5 6 7 8 9 10 11; do git init -q wide/$i; done
 git init -q outer; mkdir outer/tasks; (cd outer/tasks; init c; echo x > x)
 git init -q -b main mainline; (cd mainline; git commit -q --allow-empty -m1
@@ -78,7 +80,7 @@ core.bin = tmp .. '/hc'
 local terminals, spaces, push, stopped = {}, {}, nil, false
 local function workspace(id, live, folder)
   terminals[id] = { address = id, argv = { 'sh' }, labels = {}, turn = 0, cwd = '/', foreground = { cwd = live } }
-  spaces[#spaces + 1] = { id = 's' .. id, name = id, folder = folder or '/',
+  spaces[#spaces + 1] = { id = 's' .. id, name = id, folder = folder or live,
     tabs = { { id = 'tab' .. id, root = { content = { terminal = id } } } } }
 end
 for _, name in ipairs({ 'one', 'clean', 'many', 'wide', 'outer/tasks', 'mainline', 'empty', 'nosuch',
@@ -86,6 +88,7 @@ for _, name in ipairs({ 'one', 'clean', 'many', 'wide', 'outer/tasks', 'mainline
   workspace(name:gsub('/', '-'), tmp .. '/' .. name)
 end
 workspace('deep', tmp .. '/one/src/deep')
+workspace('split', tmp .. '/clean', tmp .. '/one')
 core.subscribe = function(on_change, on_layout)
   push = function() on_change(terminals) end
   vim.schedule(function() on_layout() push() end)
@@ -127,7 +130,8 @@ eq('~/else', typed)
 
 local asked
 vim.ui.select = function(items, opts, choice) asked = { items = items, prompt = opts.prompt, choice = choice, snacks = opts.snacks } end
-local function labels() return vim.tbl_map(function(item) return item.label end, asked.items) end
+local function labels_of(list) return vim.tbl_map(function(item) return item.label end, list.items) end
+local function labels() return labels_of(asked) end
 
 local vimuxia = require('vimuxia')
 local home = api.nvim_get_current_buf()
@@ -415,6 +419,22 @@ eq(nil, asked)
 api.nvim_set_current_win(side)
 core.exec = real_exec
 press('D')
+core.exec = function(machine, argv, callback)
+  return real_exec(machine, vim.list_extend({ 'env', 'HOME=' .. tmp .. '/trees' }, argv), callback)
+end
+workspace('ABC-7', tmp .. '/trees/ABC-7-logs')
+push()
+vimuxia.open()
+asked = nil
+tree('ABC%-7')
+wait(function() return asked end, 'task folder without repositories')
+no_repo, asked = asked, nil
+no_repo.choice(no_repo.items[vim.fn.index(labels_of(no_repo), 'Search the home folder…') + 1])
+wait(function() return asked end, 'worktrees')
+eq({ 'Type a path…', 'node-18/.codex/ABC-7-fix', 'node-18/.codex/ABC-7-fix/r' }, vim.list_slice(labels(), 1, 3))
+assert(vim.tbl_contains(labels(), 'repos/r') and not vim.tbl_contains(labels(), 'gone'))
+core.exec = real_exec
+press('D')
 tree('broken')
 eq({ ' broken: broken repo' }, body())
 press('D')
@@ -494,7 +514,7 @@ tree('task')
 eq(' Local, 3 repos, saved', lines()[5])
 asked = nil
 press('f')
-answer('Forget the saved folder, follow the terminal')
+answer('Forget the saved folder')
 assert(find('Mixed'))
 press('D')
 vim.fn.mkdir(tmp .. '/state/vimuxia', 'p')
@@ -520,6 +540,7 @@ set_folder('t2')
 wait(function() return vim.json.decode(vim.fn.readfile(state)[1])['/stask'] == tmp .. '/task/t2' end, 'saved')
 eq(tmp .. '/task/t2', written.value.spaces[12].folder)
 eq(1, written.version)
+spaces[12].folder = tmp .. '/task'
 vim.ui.input = function(_, done) done(tmp .. '/nowhere') end
 local failure
 vim.notify = function(text, level) if level == vim.log.levels.ERROR then failure = text end end
@@ -540,7 +561,7 @@ eq('stask', spaces[12].id)
 tree('task')
 press('f')
 message = nil
-answer('Forget the saved folder, follow the terminal')
+answer('Forget the saved folder')
 eq(list, api.nvim_win_get_buf(side))
 assert(message:find('no folder to compare'))
 terminals.task.foreground.cwd = tmp .. '/task'
@@ -570,7 +591,7 @@ answer('Type a path…')
 eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' DIFF b', ' Local, vs main, saved' }, vim.list_slice(lines(), 1, 5))
 asked = nil
 press('f')
-answer('Forget the saved folder, follow the terminal')
+answer('Forget the saved folder')
 press('D')
 
 core.exec = function(_, argv, callback) return exec('', argv, callback) end
@@ -759,6 +780,33 @@ press('D')
 go(' deep%f[%s%z]')
 command('VimuxiaDiff')
 assert(find('DIFF one'))
+press('D')
+local function tab_tree()
+  api.nvim_win_set_cursor(side, { find(' split%f[%s%z]') + 1, 0 })
+  press('D')
+  wait(function() return find('DIFF') and not find('Loading') end, 'tab diff')
+end
+tree('split')
+assert(find('DIFF one'))
+press('D')
+tab_tree()
+assert(find('DIFF clean'))
+press('D')
+vim.fn.writefile({ vim.json.encode({ ['/ssplit'] = tmp .. '/empty' }) }, state)
+tree('split')
+assert(find('DIFF empty') and find('saved'))
+press('D')
+tab_tree()
+assert(find('DIFF clean') and not find('saved'))
+asked = nil
+press('f')
+wait(function() return asked end, 'tab folders')
+assert(not vim.tbl_contains(labels(), 'Forget the saved folder'))
+eq('Folder for this diff:', asked.prompt)
+vim.ui.input = function(_, done) done(tmp .. '/one') end
+answer('Type a path…')
+assert(find('DIFF one') and not find('saved'))
+eq({ ['/ssplit'] = tmp .. '/empty' }, vim.json.decode(vim.fn.readfile(state)[1]))
 press('D')
 vim.fn.writefile({ vim.json.encode({ ['/sone'] = tmp .. '/empty' }) }, state)
 go('Local')
@@ -1007,6 +1055,225 @@ eq({ 2, 3, false }, { change_at(old_text, new_text, 3, false) })
 eq({ 2, 2, true }, { change_at(old_text, new_text, 2, true) })
 eq({ 4, 4, true }, { change_at(old_text, new_text, 4, false) })
 eq({}, { change_at(old_text, new_text, 1, false) })
+sh([[
+cd "$1"; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
+mkdir -p hub/o bin gh; git init -q --bare -b main hub/o/r.git; git init -q --bare fork/o.git; git init -q -b main seed; cd seed
+seq 40 > n; seq 50 90 > old; echo bye > gone; git add .; git commit -qm1; git push -q ../hub/o/r.git main
+git clone -q ../hub/o/r.git ../review; git rev-parse HEAD > ../gh/base
+sed -e 's/^20$/new/' -e 30d n > m; mv m n; git mv old moved; git rm -q gone; mkdir gone; echo x > gone/x; echo 'sp' > 'a b'; git add .; git commit -qm2
+git push -q ../hub/o/r.git HEAD:refs/pull/7/head; git rev-parse HEAD > ../gh/head; echo "$(cat ../gh/head) main" > ../gh/live
+cd ../review; git remote rename origin upstream; git remote add origin ../fork/o.git; git checkout -qb feature; echo local > n
+cat > ../bin/gh <<'GH'
+#!/bin/sh
+dir=$(dirname "$0")/../gh
+echo "$*" >> "$dir/calls"
+pr='{"number":7,"title":"Seven","url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":true}'
+case "$1 $2" in
+  'pr view') [ ! -e "$dir/fail" ] || { echo 'gh: please log in' >&2; exit 4; }
+    [ ! -e "$dir/none" ] || { echo 'no pull requests found for branch "x"' >&2; exit 1; }
+    echo "$pr" ;;
+  'pr list') [ -e "$dir/none" ] && echo '[]' || printf '[%s,%s]\n' "$pr" "$(echo "$pr" | sed 's/7/8/g')" ;;
+  'api graphql') sed -e "s/BASE/$(cat "$dir/base")/g" -e "s/HEAD/$(cat "$dir/head")/g" -e "s/MINE/$(cat "$dir/mine")/g" "$dir/threads" ;;
+  'api --hostname') case "$*" in
+      *reviews*) cat > "$dir/posted"; [ ! -e "$dir/reject" ] || { sleep 0.3; echo '{"errors":["bad line"]}'; echo 'gh: rejected (HTTP 422)' >&2; exit 1; } ;;
+      *) cat "$dir/live" ;;
+    esac ;;
+esac
+GH
+chmod +x ../bin/gh; echo false > ../gh/mine
+]])
+local function thread(fields)
+  return vim.tbl_extend('keep', fields, { isResolved = false, path = 'n', diffSide = 'RIGHT', startLine = vim.NIL,
+    startDiffSide = fields.diffSide or 'RIGHT', originalLine = 1, comments = { nodes = { { author = { login = 'ann' }, body = fields.text } } } })
+end
+vim.fn.writefile(vim.tbl_map(function(nodes)
+  return vim.json.encode({ title = 'Seven', state = 'OPEN', isDraft = true,
+    viewerDidAuthor = 'MINE', baseRefName = 'main', baseRefOid = 'BASE', headRefOid = 'HEAD',
+    author = { login = 'bob' }, reviewThreads = { nodes = nodes } })
+end, { { thread({ line = 20, text = 'why\27[201~?\n# /x' }), thread({ line = 20, startLine = 25, text = 'again' }),
+  thread({ line = 1, isResolved = true, text = 'done' }),
+  thread({ line = 21, startLine = 30, startDiffSide = 'LEFT', text = 'both' }) },
+  { thread({ line = 30, startLine = 29, diffSide = 'LEFT', text = 'keep it' }), thread({ line = vim.NIL, text = 'late' }) } }),
+  tmp .. '/gh/threads')
+sh([[sed -i.bak 's/"MINE"/MINE/g' "$1/gh/threads"]])
+
+core.exec = function(machine, argv, callback)
+  return exec(machine, vim.list_extend({ 'env', 'PATH=' .. tmp .. '/bin:' .. vim.env.PATH }, argv), callback)
+end
+vim.ui.select = function(items, opts, choice)
+  asked = { items = items, labels = vim.tbl_map(opts.format_item, items), choice = choice }
+end
+workspace('review', tmp .. '/review')
+vimuxia.open()
+side = api.nvim_get_current_win()
+tree('review')
+local function loaded() return not find('Loading') end
+local function pick_pr(i)
+  asked = nil
+  press('p')
+  wait(function() return asked end, 'pull requests')
+  asked.choice(asked.items[i])
+  wait(loaded, 'pull request')
+end
+local function flag(name, on)
+  if on then vim.fn.writefile({ '' }, tmp .. '/gh/' .. name) else vim.fn.delete(tmp .. '/gh/' .. name) end
+end
+press('C')
+assert(message:find('choose a pull request'))
+flag('fail', true)
+message = nil
+press('p')
+wait(function() return message end, 'gh error')
+eq('Vimuxia: review: gh: please log in', message)
+flag('fail', false)
+flag('none', true)
+message = nil
+press('p')
+wait(function() return message end, 'no pull requests')
+assert(message:find('no pull requests for'))
+flag('none', false)
+
+pick_pr(1)
+eq({ 'r#7  Seven  (draft)', 'r#8  Seven  (draft, waits for your review)' }, asked.labels)
+eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' ● Open comments: 5  [C]', ' PR #7 Seven',
+  ' Local, vs main, draft, by bob', ' The worktree is not at the PR commit', ' ▾ gone', '   A x', ' A a b', ' D gone', ' A moved', ' M n  ●4',
+  ' D old' }, lines())
+eq('', vim.trim(vim.fn.system({ 'git', '-C', tmp .. '/review', 'for-each-ref', '--format=%(refname)', 'refs/pull' })))
+open(' n ')
+eq('new', lines(content)[20])
+assert(not vim.bo.modifiable)
+local pr_ns = api.nvim_get_namespaces()['vimuxia.annotations']
+local function comments_at(win)
+  return vim.tbl_map(function(mark) return { mark[2] + 1, mark[4].virt_text[1][1] } end,
+    api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), pr_ns, 0, -1, { details = true }))
+end
+eq({ { 20, ' ● ann: why[201~?  [K]' }, { 21, ' ● ann: both  [K]' } }, comments_at(content))
+local old_side = vim.tbl_filter(function(win) return win ~= content end, diff_windows())[1]
+eq({ { 29, ' ● ann: keep it  [K]' } }, comments_at(old_side))
+api.nvim_win_set_cursor(content, { 20, 0 })
+local review = '# ' .. tmp .. '/review'
+press('KK')
+eq({ review .. '/n[20]', 'ann: why[201~?', ' # /x', '', 'ann: again' }, api.nvim_buf_get_lines(0, 0, -1, false))
+press('q')
+api.nvim_set_current_win(content)
+press('ga')
+write('one line')
+api.nvim_win_set_cursor(content, { 18, 0 })
+press('Vjga')
+write('two lines')
+api.nvim_win_set_cursor(content, { 1, 0 })
+press('ga')
+write('far away')
+api.nvim_set_current_win(old_side)
+api.nvim_win_set_cursor(0, { 30, 0 })
+press('ga')
+write('removed')
+open(' old')
+api.nvim_set_current_win(vim.tbl_filter(function(win) return win ~= content end, diff_windows())[1])
+press('ggga')
+write('renamed')
+api.nvim_set_current_win(side)
+go('PR #7')
+press('a')
+write('overall')
+answer, question = 3, nil
+pick_pr(1)
+assert(question:find('not copied: 6') and find('PR #7') and find('Annotations: 6'))
+local threads_text = review .. '/n\n(outdated, was on line 1)\nann: late\n\n' .. review
+  .. '/n[20]\nann: why[201~?\n # /x\n\nann: again\n\n' .. review .. '/n[21]\nann: both\n\n' .. review
+  .. '/n[old 29-30]\nann: keep it\n'
+assert(vim.endswith(copied(), threads_text))
+assert(vim.startswith(copied(), review .. '\noverall\n'))
+
+local function publish(choice, text)
+  answer, question, message = choice, nil, nil
+  press('P')
+  wait(function() return message and message:find(text) end, text)
+end
+vim.fn.writefile({ 'other' }, tmp .. '/gh/live')
+publish(1, 'has changed')
+eq(nil, question)
+sh([[echo "$(cat "$1/gh/head") other" > "$1/gh/live"]])
+publish(1, 'has changed')
+eq(nil, question)
+sh([[echo "$(cat "$1/gh/head") main" > "$1/gh/live"]])
+flag('reject', true)
+publish(3, 'rejected')
+assert(message:find('bad line'))
+assert(question:find('o/r#7 on GitHub') and question:find('lines: 3. Notes in the review text: 3'), question)
+assert(find('Annotations: 6'))
+answer, question, message = 2, nil, nil
+press('P')
+api.nvim_set_current_win(content)
+wait(function() return message end, 'left before the question')
+assert(message:find('nothing was published') and not question)
+api.nvim_set_current_win(side)
+press('P')
+wait(function() return message:find('submitting') end, 'submission')
+question = nil
+pick_pr(1)
+assert(find('DIFF review') and not question)
+wait(function() return message:find('rejected') end, 'late rejection')
+pick_pr(1)
+assert(find('Annotations: 6'))
+flag('reject', false)
+flag('posted', false)
+answer, question = 4, nil
+press('P')
+wait(function() return question end, 'question')
+vim.wait(200)
+eq(0, vim.fn.filereadable(tmp .. '/gh/posted'))
+publish(2, 'review submitted')
+eq({ commit_id = vim.fn.readfile(tmp .. '/gh/head')[1], event = 'APPROVE',
+  body = 'overall\n\n`n[1]`\n\nfar away\n\n`old[old 1]`\n\nrenamed',
+  comments = { { path = 'n', body = 'two lines', line = 19, side = 'RIGHT', start_line = 18, start_side = 'RIGHT' },
+    { path = 'n', body = 'one line', line = 20, side = 'RIGHT' },
+    { path = 'n', body = 'removed', line = 30, side = 'LEFT' } },
+}, vim.json.decode(table.concat(vim.fn.readfile(tmp .. '/gh/posted'), '\n')))
+wait(loaded, 'reload after the review')
+local calls = table.concat(vim.fn.readfile(tmp .. '/gh/calls'), '\n')
+for _, call in ipairs({
+  'pr list --search review-requested:@me ',
+  'api graphql --hostname github.com --paginate --jq .data.repository.pullRequest ',
+  '-f owner=o -f name=r -F number=7',
+  'api --hostname github.com repos/o/r/pulls/7 --jq ',
+  'api --hostname github.com --method POST repos/o/r/pulls/7/reviews --input -',
+}) do assert(calls:find(call, 1, true), call) end
+assert(find('Annotations: 0'))
+publish(3, 'needs a review text')
+publish(1, 'no annotations yet')
+open(' n ')
+eq('new', lines(content)[20])
+sh([[cd "$1/seed"; sed -i.bak 1d n; git -c user.name=t -c user.email=t commit -qm3 n
+git push -q ../hub/o/r.git HEAD:refs/pull/7/head; git rev-parse HEAD > ../gh/head; echo "$(cat ../gh/head) main" > ../gh/live]])
+api.nvim_set_current_win(side)
+press('r')
+wait(function() return loaded() and lines(content)[19] == 'new' end, 'new commit in the open file')
+assert(message:find('the pull request changed'))
+open(' D gone')
+eq({ '' }, lines(content))
+api.nvim_set_current_win(side)
+sh([[echo true > "$1/gh/mine"]])
+press('r')
+wait(loaded, 'own pull request')
+answer, question = 2, nil
+press('P')
+wait(function() return question end, 'question')
+vim.wait(200)
+assert(not message:find('submitting'))
+
+press('C')
+eq(review .. '/n', api.nvim_buf_get_lines(0, 0, 1, false)[1])
+press('q')
+eq(side, api.nvim_get_current_win())
+press('f')
+assert(message:find('Local changes first'))
+pick_pr(1)
+assert(asked.labels[1] == 'Local changes' and find('DIFF review') and find(' M n$') and not find('PR #7'), vim.inspect(lines()))
+press('D')
+vimuxia.toggle()
+core.exec = exec
+
 vim.fn.confirm, vim.notify = confirm, quiet
 
 vim.fn.delete(tmp, 'rf')
