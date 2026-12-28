@@ -11,8 +11,15 @@ local function notify(text, level) vim.notify('Vimuxia: ' .. text, vim.log.level
 -- Annotations of one diff, by target: a path with optional lines, as in the headers.
 function M.get(machine, root)
   local key = machine .. ':' .. root
-  stores[key] = stores[key] or { items = {} }
+  stores[key] = stores[key] or { key = key, items = {} }
   return stores[key]
+end
+
+-- Drop the tree callback and forget empty stores after leaving or closing a diff.
+function M.detach(notes)
+  if not notes then return end
+  notes.on_change = nil
+  if notes.key and not next(notes.items) then stores[notes.key] = nil end
 end
 
 function M.target(path, first, last, old)
@@ -213,6 +220,7 @@ function M.leave(notes)
     if choice == 1 then M.copy(notes) elseif choice ~= 2 then return false end
   end
   notes.items, notes.dirty = {}, false
+  M.detach(notes)
   return true
 end
 

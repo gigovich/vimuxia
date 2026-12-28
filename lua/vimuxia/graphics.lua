@@ -6,6 +6,8 @@ local ns = api.nvim_create_namespace('vimuxia.graphics')
 local owners = {}
 local next_id = 0x1000000 -- outside the 24-bit IDs used by Unicode placeholders
 local MAX_ENCODED = 16 * 1024 * 1024
+-- Release the initial frame even when Core/hc framing changes or stalls.
+M.loading_timeout = 15000
 local detached, cached_bytes = {}, 0
 
 local function apc(command)
@@ -279,6 +281,10 @@ local function reveal(state)
   local pending = state.loading
   if not pending then return end
   state.loading = nil
+  if state.load_timer then
+    state.load_timer:stop()
+    state.load_timer = nil
+  end
   if state.closed then return end
   api.nvim_buf_del_extmark(state.buf, ns, pending.mark)
   if #pending > 0 then
@@ -392,6 +398,20 @@ function M.start(buf, term, cmd)
   })
   if job <= 0 then return job end
   state.job = job
+  if M.loading_timeout and M.loading_timeout > 0 then
+    state.load_timer = vim.defer_fn(function()
+      state.load_timer = nil
+      if state.closed or not state.loading then return end
+      local buffered = #state.loading > 0
+      reveal(state)
+      if not state.exited then
+        vim.notify(buffered
+          and 'Vimuxia: hc attach sent an incomplete initial frame; continuing with the output received'
+          or 'Vimuxia: hc attach did not send its initial frame; check that it is compatible with Vimuxia',
+          vim.log.levels.WARN)
+      end
+    end, M.loading_timeout)
+  end
   local saved = graphics and detached[scope]
   if saved then
     detached[scope] = nil

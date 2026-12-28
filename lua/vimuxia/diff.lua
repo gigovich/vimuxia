@@ -747,6 +747,7 @@ function M.open(view, row, opts)
     callback = function()
       if view.tree ~= tree then return end
       view.tree = nil
+      annotations.detach(tree.notes)
       cancel(tree)
       vim.schedule(function()
         if api.nvim_buf_is_valid(view.buf) then api.nvim_buf_delete(view.buf, { force = true }) end

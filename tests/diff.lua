@@ -1,4 +1,4 @@
--- Run: nvim --clean --headless --cmd 'set rtp+=.' -l tests/diff.lua (needs hc and git)
+-- Run: nvim --clean --headless --cmd 'set rtp+=.' -l tests/diff.lua (needs git)
 local api = vim.api
 vim.o.columns, vim.o.lines = 160, 40
 local tmp = vim.uv.fs_realpath(vim.fn.tempname():match('.*/')) .. '/vimuxia-test'
@@ -37,11 +37,44 @@ mkdir broken; echo 'gitdir: /nosuch' > broken/.git
 (init moved; mkdir ../outside; echo secret > ../outside/a.lua; rm -r src/deep; ln -s ../../outside src/deep)
 (init bom; printf '\357\273\277one\n' > b; git add b; git commit -qm2;
   git update-ref refs/heads/main HEAD; echo two >> b)
-printf '#!/bin/sh\necho "{\\"code\\":0,\\"stdout\\":\\"\\",\\"stderr\\":\\"\\",\\"truncated\\":$T,\\"timed_out\\":$O}"\n' > hc
+cat > hc <<'HC'
+#!/bin/sh
+machine=
+while [ $# -gt 0 ]; do
+  case $1 in
+    exec) shift ;;
+    --json) shift ;;
+    --on) machine=$2; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+if [ -n "$machine" ]; then
+  printf '{"error":{"message":"unknown machine: %s"}}\n' "$machine" >&2
+  exit 1
+fi
+if [ "${O:-}" = true ]; then
+  printf '%s\n' '{"code":0,"stdout":"","stderr":"","truncated":false,"timed_out":true}'
+  exit 0
+fi
+if [ "${T:-}" = true ]; then
+  printf '%s\n' '{"code":0,"stdout":"","stderr":"","truncated":true,"timed_out":false}'
+  exit 0
+fi
+out=$(mktemp) || exit 1
+err=$(mktemp) || exit 1
+trap 'rm -f "$out" "$err"' 0 HUP INT TERM
+"$@" >"$out" 2>"$err"
+code=$?
+b64out=$(base64 <"$out" | tr -d '\n')
+b64err=$(base64 <"$err" | tr -d '\n')
+printf '{"code":%s,"stdout":"%s","stderr":"%s","truncated":false,"timed_out":false}\n' "$code" "$b64out" "$b64err"
+HC
 chmod +x hc
 ]])
 
 local core = require('vimuxia.herdr')
+core.bin = tmp .. '/hc'
 local terminals, spaces, push, stopped = {}, {}, nil, false
 local function workspace(id, live, folder)
   terminals[id] = { address = id, argv = { 'sh' }, labels = {}, turn = 0, cwd = '/', foreground = { cwd = live } }
@@ -605,12 +638,11 @@ local function exec_error(machine)
   return err
 end
 assert(exec_error('nosuchmachine'):find('unknown machine'))
-core.bin = tmp .. '/hc'
 vim.env.T, vim.env.O = 'true', 'false'
 eq('Command output is too large', exec_error(''))
 vim.env.T, vim.env.O = 'false', 'true'
 eq('Command timed out', exec_error(''))
-core.bin = 'hc'
+vim.env.T, vim.env.O = nil, nil
 
 tree('one')
 local tree_ns = api.nvim_get_namespaces()['vimuxia.diff']
@@ -952,14 +984,21 @@ tree('one')
 go('del')
 press('a')
 write('kept')
+local retained = require('vimuxia.annotations').get('', one)
+assert(type(retained.on_change) == 'function')
 vim.cmd.quit()
+assert(retained.on_change == nil)
+assert(require('vimuxia.annotations').get('', one) == retained)
 vimuxia.open()
 side = api.nvim_get_current_win()
 tree('one')
+assert(type(retained.on_change) == 'function')
 assert(find('Annotations: 1'))
 answer = 2
 press('D')
 assert(not find('DIFF'))
+assert(retained.on_change == nil)
+assert(require('vimuxia.annotations').get('', one) ~= retained)
 vimuxia.toggle()
 
 local change_at = require('vimuxia.inline').change_at
