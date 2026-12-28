@@ -2,6 +2,15 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2026-12-28
+
+### Fixed
+
+- A terminal continues with the output it received and warns when `hc attach` sends an incomplete
+  or missing initial frame.
+- Closing a diff releases its annotation state instead of keeping the closed sidebar and layout in
+  memory.
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed
@@ -58,6 +67,7 @@ First tagged release.
 - Only `Ctrl-\` followed by `Ctrl-N` leaves Terminal mode. `Esc` always goes to the program, and
   pressing it twice no longer leaves Terminal mode.
 
+[0.3.2]: https://github.com/gigovich/vimuxia/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/gigovich/vimuxia/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/gigovich/vimuxia/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gigovich/vimuxia/compare/v0.1.0...v0.2.0
