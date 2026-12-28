@@ -37,8 +37,14 @@ terminal.open(terminals.one, nil)
 vim.cmd('stopinsert')
 local termwin = api.nvim_get_current_win()
 local termbuf = api.nvim_get_current_buf()
-local map = vim.fn.maparg('<C-\\>m', 't', false, true)
-assert(map.buffer == 1 and map.lhs == '<C-Bslash>m' and type(map.callback) == 'function', vim.inspect(map))
+for _, mode in ipairs({ 'n', 't' }) do
+  local map = vim.fn.maparg('<C-\\>m', mode, false, true)
+  assert(map.buffer == 1 and map.lhs == '<C-Bslash>m' and type(map.callback) == 'function', vim.inspect(map))
+end
+local function press_chord()
+  assert(api.nvim_get_mode().mode == 'nt')
+  api.nvim_feedkeys(vim.keycode('<C-\\>m'), 'xt', false)
+end
 
 local function lines(buf) return api.nvim_buf_get_lines(buf, 0, -1, false) end
 local function find(buf, needle)
@@ -55,7 +61,7 @@ local function press(keys)
 end
 
 -- Closed sidebar: the chord opens it with the cursor on the active terminal.
-map.callback()
+press_chord()
 local side = api.nvim_get_current_win()
 assert(side ~= termwin)
 local sidebuf = api.nvim_win_get_buf(side)
@@ -66,7 +72,7 @@ assert(api.nvim_get_mode().mode == 'n')
 -- Visible sidebar: move away and collapse the host, then reveal must unfold it.
 api.nvim_win_set_cursor(side, { 1, 0 })
 api.nvim_set_current_win(termwin)
-map.callback()
+press_chord()
 assert(api.nvim_get_current_win() == side)
 assert(vim.wait(5000, function() return cursor_on(side, sidebuf, 'first') end, 10))
 
@@ -75,7 +81,7 @@ api.nvim_win_set_cursor(side, { local_line, 0 })
 press('<CR>')
 assert(not find(sidebuf, 'first'))
 api.nvim_set_current_win(termwin)
-map.callback()
+press_chord()
 assert(api.nvim_get_current_win() == side)
 assert(vim.wait(5000, function() return cursor_on(side, sidebuf, 'first') end, 10),
   table.concat(lines(sidebuf), '\n'))
@@ -87,7 +93,7 @@ press('<CR>')
 assert(not find(sidebuf, 'second'))
 api.nvim_set_current_win(termwin)
 terminal.active = 'two'
-map.callback()
+press_chord()
 assert(api.nvim_get_current_win() == side)
 assert(vim.wait(5000, function() return cursor_on(side, sidebuf, 'second') end, 10),
   table.concat(lines(sidebuf), '\n'))

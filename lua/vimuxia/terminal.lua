@@ -234,7 +234,7 @@ function M.open(term, sidebar, direction)
     vim.keymap.set('t', '<C-v>', function() paste_image(address, buf, job) end,
       { buffer = buf, desc = 'Paste clipboard image into Herdr terminal' })
   end
-  vim.keymap.set('t', '<C-\\>m', function()
+  vim.keymap.set({ 'n', 't' }, '<C-\\>m', function()
     require('vimuxia').focus_active()
   end, { buffer = buf, desc = 'Open sidebar at the active terminal' })
   -- nowait keeps global <Esc><Esc> mappings from leaving Terminal mode.
