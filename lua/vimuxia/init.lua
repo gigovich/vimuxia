@@ -42,6 +42,15 @@ end
 function M.open() show(false) end
 function M.agents() show(true) end
 
+function M.focus_active()
+  if visible() then
+    if not sidebar.focus(view, false) then return end
+  else
+    view = sidebar.open(false)
+  end
+  sidebar.reveal(view)
+end
+
 function M.diff(folder, nested)
   local selected = visible() and vim.api.nvim_get_current_win() == view.win
   -- The sidebar can have another local directory than the window that ran the command.

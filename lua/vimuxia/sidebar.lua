@@ -204,6 +204,26 @@ local function try_diff(view)
   if api.nvim_get_current_win() == view.win then diff.open(view, row, opts) end
 end
 
+local function try_reveal(view)
+  local row = active_row(view)
+  if not row then
+    if view.error then view.reveal_pending = nil end
+    return
+  end
+  view.reveal_pending = nil
+  if not view.win or not api.nvim_win_is_valid(view.win) then return end
+  local prefix = row.machine == '' and '' or row.machine .. '/'
+  local changed = false
+  if collapsed[prefix] then collapsed[prefix] = nil; changed = true end
+  if row.space then
+    local key = prefix .. 'space/' .. row.space.id
+    if collapsed[key] then collapsed[key] = nil; changed = true end
+  end
+  if changed then rebuild(view) end
+  local line = terminal.active and view.locations[terminal.active]
+  if line then api.nvim_win_set_cursor(view.win, { line, 0 }) end
+end
+
 rebuild = function(view)
   local pos = view.win and api.nvim_win_get_cursor(view.win)[1] or 1
   local current = view.rows[pos]
@@ -364,6 +384,7 @@ local function render(view)
     return
   end
   rebuild(view)
+  if view.reveal_pending then try_reveal(view) end
   if view.find_pending then try_pick(view) end
   if view.diff_pending then try_diff(view) end
 end
@@ -619,8 +640,15 @@ function M.focus(view, agents)
   if view.tree and not diff.close(view) then return false end
   api.nvim_set_current_win(view.win)
   view.agents = agents
+  view.reveal_pending = nil
   render(view)
   return true
+end
+
+-- Keep the sidebar focused on the terminal that was open when it was opened.
+function M.reveal(view)
+  view.reveal_pending = true
+  if valid(view) then try_reveal(view) end
 end
 
 return M
