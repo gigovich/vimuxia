@@ -2,6 +2,13 @@
 
 Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Clicking a sidebar tab now focuses its terminal immediately. Keyboard navigation still previews
+  the terminal until you press `Enter`.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

@@ -44,8 +44,8 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 | Sidebar | Action |
 | --- | --- |
-| Move to a tab, type its number, or click it | Show the live terminal and keep focus in the sidebar |
-| `Enter` | Focus the selected terminal and start typing |
+| Move to a tab or type its number | Show the live terminal and keep focus in the sidebar |
+| `Enter` or click a tab | Focus the terminal and start typing immediately |
 | `Enter` or click on a machine or workspace | Fold or unfold it |
 | `v` / `h` | Open a vertical split / read a separate history snapshot |
 | `/` | Find a machine, workspace or tab |

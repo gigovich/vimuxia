@@ -651,13 +651,10 @@ function M.open(agents, loaded)
       render(view)
     end
   end
-  local map, bindings = M.prepare(view, buf, function()
-    local row = selected()
-    if row and row.term then preview() else open_selected() end
-  end)
+  local map, bindings = M.prepare(view, buf, open_selected)
   if view.number_timeout then reset_number = number_keys(view, bindings, preview) end
   map('/', 'Find machine, workspace or tab', function() M.find(view) end)
-  map('<CR>', 'Enter terminal or fold machine/workspace', function() open_selected() end)
+  map('<CR>', 'Enter terminal or fold machine/workspace (also click)', open_selected)
   map('v', 'Open terminal to the right', function() open_selected('right') end)
   map('h', 'Read terminal history', function()
     local row = selected()
