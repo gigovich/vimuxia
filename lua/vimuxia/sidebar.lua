@@ -348,16 +348,33 @@ rebuild = function(view)
   for _, span in ipairs(highlights) do
     api.nvim_buf_set_extmark(view.buf, ns, span[1], span[2], { end_col = span[3], hl_group = span[4] })
   end
-  for line, state in pairs(statuses) do
-    local style = states[state] or unknown_state
-    api.nvim_buf_set_extmark(view.buf, ns, line - 1, 0, {
-      virt_text = { { ' ' .. style[1] .. ' ', style[2] } },
-      virt_text_pos = 'right_align',
-      hl_mode = 'combine',
-    })
+  -- Only selectable rows get numbers. Keep the status column even on rows
+  -- without an agent so all numbers share the same right edge.
+  local numbers = view.number_timeout and {}
+  view.number_lines = numbers
+  for line = 1, #lines do
+    local state = statuses[line]
+    if state or (numbers and rows[line]) then
+      local chunks = {}
+      if numbers then
+        numbers[#numbers + 1] = line
+        chunks[1] = { (' %2d'):format(#numbers), 'LineNr' }
+      end
+      if state then
+        local style = states[state] or unknown_state
+        chunks[#chunks + 1] = { ' ' .. style[1] .. ' ', style[2] }
+      else
+        chunks[2] = { '   ' }
+      end
+      api.nvim_buf_set_extmark(view.buf, ns, line - 1, 0, {
+        virt_text = chunks, virt_text_pos = 'right_align', hl_mode = 'combine',
+      })
+    end
   end
   local active = highlight_active(view)
-  api.nvim_win_set_cursor(view.win, { selected or active or first or math.min(pos, #lines), 0 })
+  -- A layout refresh (including the initial selection) isn't a user selection.
+  view.cursor = selected or active or first or math.min(pos, #lines)
+  api.nvim_win_set_cursor(view.win, { view.cursor, 0 })
 end
 
 -- Running agents of the row's workspace, or of its whole machine when there are none.
@@ -533,6 +550,34 @@ local function show_help(bindings)
   api.nvim_create_autocmd('WinLeave', { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
 end
 
+local function number_keys(view, bindings, preview)
+  local buf, prefix, expires = view.buf, 0, 0
+  local function reset() prefix = 0 end
+  local function input(digit)
+    local now = vim.uv.now()
+    local number = now < expires and prefix * 10 + digit or digit
+    local line = view.number_lines[number]
+    if not line then return reset() end
+    api.nvim_win_set_cursor(view.win, { line, 0 })
+    preview()
+    -- Jump on every digit. Only keep prefixes that can reach a longer number.
+    prefix = number * 10 <= #view.number_lines and number or 0
+    expires = now + view.number_timeout
+  end
+
+  local desc = 'Jump to a numbered machine, workspace or tab'
+  bindings[#bindings + 1] = { key = '0-9', desc = desc }
+  for i = 0, 9 do
+    vim.keymap.set('n', tostring(i), function() input(i) end, { buffer = buf, desc = desc, nowait = true })
+  end
+  vim.keymap.set('n', '<Esc>', reset, { buffer = buf, desc = 'Start a new number' })
+  api.nvim_create_autocmd({ 'WinLeave', 'BufLeave', 'ModeChanged' }, { buffer = buf, callback = reset })
+  api.nvim_create_autocmd('CursorMoved', { buffer = buf, callback = function()
+    if prefix ~= 0 and api.nvim_win_get_cursor(view.win)[1] ~= view.number_lines[prefix] then reset() end
+  end })
+  return reset
+end
+
 -- Shared by the workspace list and the diff tree. The buffer must be in the window.
 function M.prepare(view, buf, on_click)
   vim.bo[buf].filetype = 'vimuxia'
@@ -550,7 +595,7 @@ function M.prepare(view, buf, on_click)
     -- getmousepos().line clamps clicks below EOF to the last tab.
     if mouse.winid == view.win and mouse.screenrow == vim.fn.screenrow() then on_click() end
   end
-  local mouse_opts = { buffer = buf, desc = 'Open or toggle the clicked line' }
+  local mouse_opts = { buffer = buf, desc = 'Select or toggle the clicked line' }
   vim.keymap.set('n', '<LeftRelease>', click, mouse_opts)
   -- Rapid toggles should not select a word or line in Visual mode.
   for count = 2, 4 do
@@ -560,31 +605,59 @@ function M.prepare(view, buf, on_click)
   return function(key, desc, fn)
     bindings[#bindings + 1] = { key = key == '<CR>' and 'Enter' or key, desc = desc }
     vim.keymap.set('n', key, fn, { buffer = buf, desc = desc })
-  end
+  end, bindings
 end
 
 function M.open(agents, loaded)
   local view = loaded or { hosts = {}, rows = {} }
   view.agents, view.buf = agents, api.nvim_create_buf(false, true)
+  view.number_timeout = M.number_timeout
+  if view.number_timeout == nil then view.number_timeout = 1000 end
   local buf = view.buf
   vim.bo[buf].bufhidden = 'wipe'
-  view.win = api.nvim_open_win(buf, true, { split = 'left', win = -1, width = 26 })
+  view.win = api.nvim_open_win(buf, true, { split = 'left', win = -1, width = 31 })
+  local reset_number
   local function selected()
     return view.rows[api.nvim_win_get_cursor(0)[1]]
   end
+  local shown = {}
+  local function preview()
+    view.cursor = api.nvim_win_get_cursor(view.win)[1]
+    local row = view.rows[view.cursor]
+    if not row or not row.term then return end
+    -- As in the diff list, avoid opening a viewer for every row scrolled past.
+    vim.defer_fn(function()
+      if not valid(view) or api.nvim_get_current_win() ~= view.win then return end
+      local current = selected()
+      if current and current.key == row.key then terminal.preview(current.term, view.win, shown) end
+    end, 80)
+  end
+  api.nvim_create_autocmd('CursorMoved', { buffer = buf, callback = function()
+    if api.nvim_get_current_win() == view.win and api.nvim_win_get_cursor(view.win)[1] ~= view.cursor then preview() end
+  end })
+  api.nvim_create_autocmd({ 'WinLeave', 'BufLeave' }, { buffer = buf, callback = function()
+    terminal.stop_preview()
+    shown = {}
+  end })
   local function open_selected(direction)
+    if reset_number then reset_number() end
     local row = selected()
     if not row then return end
     if row.term then
+      if direction then terminal.restore_preview(shown) end
       terminal.open(row.term, view.win, direction)
     elseif not direction then
       collapsed[row.key] = not collapsed[row.key] or nil
       render(view)
     end
   end
-  local map = M.prepare(view, buf, function() open_selected() end)
+  local map, bindings = M.prepare(view, buf, function()
+    local row = selected()
+    if row and row.term then preview() else open_selected() end
+  end)
+  if view.number_timeout then reset_number = number_keys(view, bindings, preview) end
   map('/', 'Find machine, workspace or tab', function() M.find(view) end)
-  map('<CR>', 'Open tab or fold machine/workspace (also click)', function() open_selected() end)
+  map('<CR>', 'Enter terminal or fold machine/workspace', function() open_selected() end)
   map('v', 'Open terminal to the right', function() open_selected('right') end)
   map('h', 'Read terminal history', function()
     local row = selected()

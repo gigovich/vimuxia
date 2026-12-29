@@ -6,12 +6,17 @@ Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver
 
 ### Added
 
+- Jump to machines, workspaces and tabs by the numbers on the right of the wider sidebar.
+  Each digit moves the cursor immediately. `number_timeout_ms` sets the time between digits.
+  Set `numbers = false` to disable numbered navigation.
 - `p` in the changed files shows a GitHub pull request of the worktrees, or one that waits for your
   review. `C` and `K` show its open review comments, `S` sends them to an agent, and `P` publishes
   your annotations as a review.
 
 ### Changed
 
+- Moving to a tab or clicking it shows the latest output at the bottom of the terminal preview.
+  Press `Enter` to leave the sidebar and start typing in the terminal.
 - `D` on a workspace line compares the folder of the workspace, and `D` on a tab line compares the
   folder of its terminal. Only the workspace line uses and saves the folder chosen with `f`.
 

@@ -35,7 +35,7 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 1. Run `hc ls` in a shell to check that Core is available. To add an SSH host, run `hc machine add my-server` using a host you can already reach over SSH.
 2. Run `:Vimuxia` to open or focus the sidebar. If you have no terminals yet, select **Local**, press `n`, and name your first workspace.
-3. Press `Enter` on a tab to use the current content window, or `v` for a vertical split. A tab shows the running program unless you gave it a name.
+3. Move to a tab to preview its live terminal without leaving the sidebar. Press `Enter` to focus the terminal and start typing, or `v` to open it in a vertical split.
 4. Press `Ctrl-\` followed by `Ctrl-N` to leave Terminal mode, then run `:VimuxiaDetach` to return to your editor without stopping the program.
 
 `:VimuxiaFind` uses `vim.ui.select`. Install a fuzzy picker that implements it, such as [Snacks](https://github.com/folke/snacks.nvim), for filtering as you type. Without one, type part of a name and press `Tab` to see the matches. Selecting a tab opens it directly; selecting a machine or workspace focuses it in the sidebar.
@@ -44,9 +44,12 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 
 | Sidebar | Action |
 | --- | --- |
-| `Enter` or click | Open a terminal, or fold/unfold a machine or workspace |
+| Move to a tab, type its number, or click it | Show the live terminal and keep focus in the sidebar |
+| `Enter` | Focus the selected terminal and start typing |
+| `Enter` or click on a machine or workspace | Fold or unfold it |
 | `v` / `h` | Open a vertical split / read a separate history snapshot |
 | `/` | Find a machine, workspace or tab |
+| `0`–`9` | Jump to a [numbered machine, workspace or tab](#numbered-navigation) |
 | `n` | Create a workspace on a machine, or a tab in a workspace |
 | `R` | Rename the selected workspace or tab |
 | `x` | Close the selected workspace or tab after confirmation |
@@ -54,6 +57,12 @@ The mappings above are optional. With another plugin manager, install `gigovich/
 | `D` | Show the changed files of the workspace or tab in the sidebar |
 | `a` / `r` | Toggle the agents filter / reconnect to Core |
 | `?` / `q` | Show help / close the sidebar |
+
+### Numbered navigation
+
+Machines, workspaces and tabs share one sequence down the right side of the sidebar, just before the agent status icons. Only visible, selectable rows count. Folding or filtering the list updates the numbers.
+
+Press `1` to move immediately to row 1. Press `2` within one second to jump again to row 12. Wait longer or press `Esc` to start a new number. `Enter` opens the selected tab or toggles the selected machine or workspace. Set `opts = { numbers = false }` to hide the numbers and restore Normal-mode counts.
 
 ### Changed files
 
@@ -153,6 +162,8 @@ Pass these to `require("vimuxia").setup()` or put them in the `opts` table above
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `hc` | `"hc"` | Executable name or path to Herdr Core |
+| `numbers` | `true` | Show numbers and enable digit navigation in the sidebar |
+| `number_timeout_ms` | `1000` | Time in milliseconds to type the next digit of a jump number |
 | `max_hidden` | `8` | Hidden terminal buffers to keep attached. Use `false` for unlimited. Eviction disconnects the viewer, not the program. |
 | `image_cache_mb` | `64` | Disk budget in MiB across all machines. Set to `0` to clear and disable the image cache. |
 

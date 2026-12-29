@@ -12,15 +12,21 @@ end
 function M.setup(opts)
   opts = opts or {}
   for key in pairs(opts) do
-    assert(key == 'hc' or key == 'max_hidden' or key == 'image_cache_mb',
+    assert(key == 'hc' or key == 'max_hidden' or key == 'image_cache_mb'
+      or key == 'numbers' or key == 'number_timeout_ms',
       'vimuxia: unknown option ' .. key .. '; manage machines with hc machine')
   end
   local bin = opts.hc or 'hc'
   assert(type(bin) == 'string' and bin ~= '', 'vimuxia: hc must be an executable path')
+  assert(opts.numbers == nil or type(opts.numbers) == 'boolean', 'vimuxia: numbers must be a boolean')
+  local timeout = opts.number_timeout_ms
+  assert(timeout == nil or (type(timeout) == 'number' and timeout > 0 and timeout % 1 == 0),
+    'vimuxia: number_timeout_ms must be a positive integer')
   terminal.set_cache_limit(opts.max_hidden)
   require('vimuxia.image_cache').setup(opts.image_cache_mb)
   if visible() then sidebar.close(view) end
   core.bin = bin
+  sidebar.number_timeout = opts.numbers ~= false and timeout
 end
 
 local function show(agents)

@@ -170,6 +170,7 @@ local function open(pattern)
 end
 
 local list = api.nvim_win_get_buf(side)
+local list_width = api.nvim_win_get_width(side)
 local at = tree('one')
 eq({ ' ← Workspaces', ' ⇄ View: side by side  [s]', ' ✎ Annotations: 0  [A]', ' DIFF one', ' Local, vs main', '', ' ▾ src/deep', '   M a.lua', ' M bin', ' M crlf',
   ' D del', ' ? end', ' ? sp é',
@@ -361,7 +362,7 @@ eq(find('staged'), api.nvim_win_get_cursor(side)[1])
 press('D')
 eq(list, api.nvim_win_get_buf(side))
 eq(at, api.nvim_win_get_cursor(side)[1])
-eq(26, api.nvim_win_get_width(side))
+eq(list_width, api.nvim_win_get_width(side))
 eq(home, api.nvim_win_get_buf(content))
 eq(0, #diff_windows())
 eq(2, #api.nvim_tabpage_list_wins(0))

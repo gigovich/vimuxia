@@ -72,7 +72,17 @@ function M.content_window(sidebar)
   end
 end
 
-local function display(sidebar, direction, title, buf)
+-- Setting a buffer in a different window can fire BufEnter there even though
+-- the user is still in the sidebar. Only a real visit belongs in Ctrl-6 history.
+local swapping
+local function swap(win, buf)
+  swapping = buf
+  local ok, err = pcall(api.nvim_win_set_buf, win, buf)
+  swapping = nil
+  if not ok then error(err) end
+end
+
+local function display(sidebar, direction, title, buf, preview)
   local win = M.content_window(sidebar)
   if not buf then
     buf = api.nvim_create_buf(false, true)
@@ -88,12 +98,19 @@ local function display(sidebar, direction, title, buf)
     else
       vim.b[buf].vimuxia_previous = current
     end
-    api.nvim_set_current_win(win)
-    api.nvim_win_set_buf(win, buf)
+    if preview then
+      if preview.win ~= win or preview.buf ~= current then preview.previous = current end
+      swap(win, buf)
+    else
+      api.nvim_set_current_win(win)
+      api.nvim_win_set_buf(win, buf)
+    end
   else
     vim.b[buf].vimuxia_previous = nil
-    win = api.nvim_open_win(buf, true, { split = direction or 'right', win = win or sidebar })
+    win = api.nvim_open_win(buf, not preview, { split = direction or 'right', win = win or sidebar })
+    if preview then preview.previous = nil end
   end
+  if preview then preview.win, preview.buf = win, buf end
   local wo = vim.wo[win][0]
   -- A dynamic status column can shrink libvterm without a WinResized event.
   -- Keep the entire split available to the PTY, including on cached returns.
@@ -195,23 +212,86 @@ local function resume(address, sidebar, direction)
   vim.cmd.startinsert()
 end
 
-function M.open(term, sidebar, direction)
-  local address = term.address
-  if attached[address] then return resume(address, sidebar, direction) end
+-- A PTY includes every unused row below its prompt. While the sidebar has
+-- focus, show more scrollback instead. For short sessions pad above line 1.
+local preview_ns = api.nvim_create_namespace('vimuxia.preview')
+local following
 
-  local buf = display(sidebar, direction, 'Herdr / ' .. address)
+local function align_preview()
+  local state = following
+  if not state then return end
+  state.pending = false
+  local win, buf = state.win, state.buf
+  if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf then return end
+  api.nvim_win_call(win, function()
+    local last = vim.fn.prevnonblank(api.nvim_buf_line_count(buf))
+    if last == 0 then return end
+    -- Match the PTY height, excluding the winbar.
+    local height = vim.fn.getwininfo(win)[1].height
+    local pad = math.max(0, height - last)
+    if pad ~= state.pad then
+      if pad == 0 then
+        api.nvim_buf_clear_namespace(buf, preview_ns, 0, -1)
+      else
+        local blanks = {}
+        for i = 1, pad do blanks[i] = { { '' } } end
+        api.nvim_buf_set_extmark(buf, preview_ns, 0, 0, {
+          id = 1, virt_lines = blanks, virt_lines_above = true,
+        })
+      end
+      state.pad = pad
+    end
+    -- Keep the cursor inside the viewport so 'scrolloff' can't expose blank rows.
+    vim.fn.winrestview({
+      topline = math.max(1, last - height + 1), topfill = pad,
+      lnum = math.max(1, last - math.floor(height / 2)), col = 0,
+    })
+  end)
+end
+
+local function output_changed(_, buf)
+  if not following or following.buf ~= buf or following.pending then return end
+  -- Terminal refresh can append thousands of lines under textlock.
+  following.pending = true
+  vim.schedule(align_preview)
+end
+
+function M.stop_preview()
+  local state = following
+  following = nil
+  if not state or not api.nvim_buf_is_valid(state.buf) then return end
+  if state.pad > 0 then api.nvim_buf_clear_namespace(state.buf, preview_ns, 0, -1) end
+  if api.nvim_win_is_valid(state.win) and api.nvim_win_get_buf(state.win) == state.buf then
+    api.nvim_win_set_cursor(state.win, { api.nvim_buf_line_count(state.buf), 0 })
+  end
+end
+
+local function attach(term, sidebar, direction, preview)
+  local address = term.address
+  local buf = display(sidebar, direction, 'Herdr / ' .. address, nil, preview)
   -- Core's first paint restores the cursor and colors (?1049l) before erasing
   -- the screen. Seed libvterm's saved attributes on the viewer's PTY first.
   local cmd = { '/bin/sh', '-c', [[printf '\033[?1048h'; exec "$@"]], 'vimuxia',
     herdr.bin, 'attach', address, '--history', tostring(history_lines) }
-  local ok, job = pcall(require('vimuxia.graphics').start, buf, term, cmd)
+  local function start()
+    return require('vimuxia.graphics').start(buf, term, cmd)
+  end
+  -- The PTY must use the content window's dimensions, not the sidebar's.
+  local ok, job
+  if preview then
+    ok, job = pcall(api.nvim_win_call, preview.win, start)
+  else
+    ok, job = pcall(start)
+  end
   if not ok or job <= 0 then
     close(buf)
     vim.notify('Vimuxia: cannot start ' .. cmd[1] .. ': ' .. tostring(job), vim.log.levels.ERROR)
     return
   end
   attached[address] = buf
-  vim.bo[buf].bufhidden = 'hide'
+  api.nvim_buf_attach(buf, false, { on_lines = output_changed })
+  -- A preview that was never entered is wiped on the next selection.
+  if not preview then vim.bo[buf].bufhidden = 'hide' end
   vim.b[buf].vimuxia_terminal = true
   if vim.bo[buf].scrollback < history_lines then vim.bo[buf].scrollback = history_lines end
   scrollback(buf)
@@ -257,7 +337,10 @@ function M.open(term, sidebar, direction)
   api.nvim_create_autocmd('BufEnter', {
     buffer = buf,
     callback = function()
-      if attached[address] == buf then activate(address) end
+      if attached[address] == buf and swapping ~= buf then
+        vim.bo[buf].bufhidden = 'hide'
+        activate(address)
+      end
     end,
   })
   api.nvim_create_autocmd({ 'TermClose', 'BufWipeout' }, {
@@ -273,8 +356,45 @@ function M.open(term, sidebar, direction)
       end
     end,
   })
-  activate(address)
-  vim.cmd.startinsert()
+  if not preview then
+    activate(address)
+    vim.cmd.startinsert()
+  end
+end
+
+function M.open(term, sidebar, direction)
+  if attached[term.address] then return resume(term.address, sidebar, direction) end
+  attach(term, sidebar, direction)
+end
+
+function M.preview(term, sidebar, preview)
+  M.stop_preview()
+  local buf = attached[term.address]
+  local win = buf and vim.fn.bufwinid(buf)
+  if not buf then
+    attach(term, sidebar, nil, preview)
+    buf = attached[term.address]
+    if not buf then return end
+    win = preview.win
+  elseif win == -1 then
+    display(sidebar, nil, 'Herdr / ' .. term.address, buf, preview)
+    win = preview.win
+  end
+  following = { win = win, buf = buf, pad = 0 }
+  align_preview()
+end
+
+-- A vertical split should go beside the original content, not a copy of its preview.
+function M.restore_preview(preview)
+  M.stop_preview()
+  local win = preview.win
+  if not win or not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= preview.buf then return end
+  if preview.previous and api.nvim_buf_is_valid(preview.previous) then
+    swap(win, preview.previous)
+  elseif not preview.previous then
+    api.nvim_win_close(win, true)
+  end
+  preview.win, preview.buf, preview.previous = nil, nil, nil
 end
 
 function M.detach()
