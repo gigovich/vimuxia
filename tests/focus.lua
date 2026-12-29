@@ -37,14 +37,6 @@ terminal.open(terminals.one, nil)
 vim.cmd('stopinsert')
 local termwin = api.nvim_get_current_win()
 local termbuf = api.nvim_get_current_buf()
-for _, mode in ipairs({ 'n', 't' }) do
-  local map = vim.fn.maparg('<C-\\>m', mode, false, true)
-  assert(map.buffer == 1 and map.lhs == '<C-Bslash>m' and type(map.callback) == 'function', vim.inspect(map))
-end
-local function press_chord()
-  assert(api.nvim_get_mode().mode == 'nt')
-  api.nvim_feedkeys(vim.keycode('<C-\\>m'), 'xt', false)
-end
 
 local function lines(buf) return api.nvim_buf_get_lines(buf, 0, -1, false) end
 local function find(buf, needle)
@@ -57,11 +49,20 @@ local function cursor_on(win, buf, needle)
   return at and api.nvim_win_get_cursor(win)[1] == at
 end
 local function press(keys)
-  api.nvim_feedkeys(vim.keycode(keys), 'xt', false)
+  -- Without !, feedkeys skips Terminal mode and runs the Normal mapping instead.
+  api.nvim_feedkeys(vim.keycode(keys), 'xt!', false)
 end
 
--- Closed sidebar: the chord opens it with the cursor on the active terminal.
-press_chord()
+-- Enter Terminal mode and use the native exit before opening the sidebar.
+local entered = false
+api.nvim_create_autocmd('TermEnter', { buffer = termbuf, callback = function() entered = true end })
+press([[i<C-\><C-n>]])
+assert(entered and api.nvim_get_mode().mode == 'nt' and api.nvim_get_current_win() == termwin)
+
+-- Closed sidebar: press the chord while typing in the terminal.
+entered = false
+press([[i<C-\>m]])
+assert(entered)
 local side = api.nvim_get_current_win()
 assert(side ~= termwin)
 local sidebuf = api.nvim_win_get_buf(side)
@@ -72,7 +73,8 @@ assert(api.nvim_get_mode().mode == 'n')
 -- Visible sidebar: move away and collapse the host, then reveal must unfold it.
 api.nvim_win_set_cursor(side, { 1, 0 })
 api.nvim_set_current_win(termwin)
-press_chord()
+-- CSI-u preserves the modifier instead of sending a carriage return.
+api.nvim_feedkeys(api.nvim_eval([["i\<C-\>\<*C-M>"]]), 'xt!', false)
 assert(api.nvim_get_current_win() == side)
 assert(vim.wait(5000, function() return cursor_on(side, sidebuf, 'first') end, 10))
 
@@ -81,7 +83,8 @@ api.nvim_win_set_cursor(side, { local_line, 0 })
 press('<CR>')
 assert(not find(sidebuf, 'first'))
 api.nvim_set_current_win(termwin)
-press_chord()
+assert(api.nvim_get_mode().mode == 'nt')
+press([[<C-\>m]])
 assert(api.nvim_get_current_win() == side)
 assert(vim.wait(5000, function() return cursor_on(side, sidebuf, 'first') end, 10),
   table.concat(lines(sidebuf), '\n'))
@@ -93,7 +96,7 @@ press('<CR>')
 assert(not find(sidebuf, 'second'))
 api.nvim_set_current_win(termwin)
 terminal.active = 'two'
-press_chord()
+press([[<C-\><C-m>]])
 assert(api.nvim_get_current_win() == side)
 assert(vim.wait(5000, function() return cursor_on(side, sidebuf, 'second') end, 10),
   table.concat(lines(sidebuf), '\n'))

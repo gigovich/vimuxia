@@ -142,7 +142,9 @@ Vimuxia asks for a folder by itself when the current one does not exist, is your
 
 **Closing is not detaching.** `x` changes the shared Herdr layout and stops the programs in the closed panes unless they are also displayed in another tab. Use `:VimuxiaDetach` to disconnect only this viewer.
 
-Inside a terminal, `Ctrl-6` switches to the previous Vimuxia terminal. `Ctrl-\` followed by `Ctrl-N` returns to Normal mode. `Ctrl-\` followed by `m` opens the sidebar, focusing the active tab. `Esc` always goes to the running program. Use `i` to resume typing. If an application captures the mouse wheel, hold `Shift` while scrolling to browse Neovim's scrollback.
+Inside a terminal, `Ctrl-6` switches to the previous Vimuxia terminal. `Ctrl-\` followed by `Ctrl-N` returns to Normal mode. `Esc` always goes to the running program. Use `i` to resume typing. If an application captures the mouse wheel, hold `Shift` while scrolling to browse Neovim's scrollback.
+
+Press `Ctrl-\` then `m` to open the sidebar at the active tab in either mode. You can pause between keys or keep `Ctrl` held for `m`. Neovim treats `Ctrl-M` and `Enter` alike after this prefix.
 
 ## Options
 

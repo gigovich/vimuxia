@@ -17,6 +17,8 @@ Notable changes to Vimuxia. Versions follow [Semantic Versioning](https://semver
 
 ### Fixed
 
+- `Ctrl-\` then `m` opens the sidebar at the active tab even if you pause between keys or keep
+  `Ctrl` held down.
 - The folder lists include Git worktrees outside the searched folder or in hidden folders, and show
   folders with the ticket ID of the workspace first.
 
